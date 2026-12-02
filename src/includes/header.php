@@ -29,18 +29,15 @@
                     <span id="notification-count"
                         class="position-absolute top-0 start-100 translate-middle badge rounded-pill bg-danger"></span>
                 </a>
-                <ul class="dropdown-menu dropdown-menu-end notifications-dropdown" aria-labelledby="notificationsDropdown">
-                    <li class="dropdown-header">Notifications</li>
-                    <li>
-                        <ul class="list-unstyled mb-0 notifications-scroll" id="notificationsMenu">
-                            <li class="dropdown-item">Loading...</li>
-                        </ul>
-                    </li>
-                    <li>
-                        <hr class="dropdown-divider">
-                    </li>
-                    <li><a class="dropdown-item" href="notifications.php">View all notifications</a></li>
-                </ul>
+                <div class="dropdown-menu dropdown-menu-end notifications-dropdown p-0" aria-labelledby="notificationsDropdown">
+                    <div class="notifications-header">
+                        <span class="notifications-header-title">Notifications</span>
+                        <a href="notifications.php" class="notifications-header-link">See all</a>
+                    </div>
+                    <ul class="list-unstyled mb-0 notifications-scroll" id="notificationsMenu">
+                        <li class="notifications-empty">Loading...</li>
+                    </ul>
+                </div>
             </div>
             <a href="https://docs.bot.straccini.com" class="me-3" target="_blank">
                 <i class="fas fa-question-circle text-white" style="font-size: 24px;"></i>
