@@ -512,7 +512,7 @@ function updateFilters() {
       )
     ),
   ]
-    .sort()
+    .sort((a, b) => a.localeCompare(b))
     .map((r) => ({ value: r, label: r }));
 
   fillFilter(document.getElementById("notifications-type-filter"), types);
