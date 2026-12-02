@@ -529,8 +529,8 @@ footer nav ul li a:hover {
   text-decoration: none;
 }
 
-a.inbox-item:hover,
-a.inbox-item:focus-visible {
+.inbox-item-link:hover,
+.inbox-item-link:focus-visible {
   background-color: var(--bs-tertiary-bg);
   color: inherit;
 }
@@ -592,8 +592,8 @@ a.inbox-item:focus-visible {
   transition: opacity 0.15s ease-in-out;
 }
 
-a.inbox-item:hover .inbox-item-external,
-a.inbox-item:focus-visible .inbox-item-external {
+.inbox-item-link:hover .inbox-item-external,
+.inbox-item-link:focus-visible .inbox-item-external {
   opacity: 1;
 }
 

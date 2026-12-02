@@ -8,27 +8,32 @@
  * decision from the user.
  */
 
-const NOTIFICATION_TYPES = {
-  pull_request_ready_to_merge: {
-    label: "Ready to merge",
-    icon: "fa-code-merge",
-    tone: "success",
-  },
-};
+const NOTIFICATION_TYPES = new Map([
+  [
+    "pull_request_ready_to_merge",
+    { label: "Ready to merge", icon: "fa-code-merge", tone: "success" },
+  ],
+]);
 
-const CONFIRMATION_KINDS = {
-  version_bump: { label: "Version bump", icon: "fa-tag", tone: "primary" },
-  infisical_ignore: {
-    label: ".infisicalignore approval",
-    icon: "fa-shield-halved",
-    tone: "info",
-  },
-  breaking_change: {
-    label: "Breaking change",
-    icon: "fa-triangle-exclamation",
-    tone: "danger",
-  },
-};
+const CONFIRMATION_KINDS = new Map([
+  ["version_bump", { label: "Version bump", icon: "fa-tag", tone: "primary" }],
+  [
+    "infisical_ignore",
+    {
+      label: ".infisicalignore approval",
+      icon: "fa-shield-halved",
+      tone: "info",
+    },
+  ],
+  [
+    "breaking_change",
+    {
+      label: "Breaking change",
+      icon: "fa-triangle-exclamation",
+      tone: "danger",
+    },
+  ],
+]);
 
 const inboxState = {
   notifications: [],
@@ -54,7 +59,7 @@ function humanize(value) {
  */
 function describeNotificationType(type) {
   return (
-    NOTIFICATION_TYPES[type] || {
+    NOTIFICATION_TYPES.get(type) || {
       label: humanize(type),
       icon: "fa-bell",
       tone: "secondary",
@@ -69,7 +74,7 @@ function describeNotificationType(type) {
  */
 function describeConfirmationKind(kind) {
   return (
-    CONFIRMATION_KINDS[kind] || {
+    CONFIRMATION_KINDS.get(kind) || {
       label: humanize(kind),
       icon: "fa-circle-question",
       tone: "secondary",
@@ -83,18 +88,11 @@ function describeConfirmationKind(kind) {
  * @returns {string|null} The URL, or null.
  */
 function safeHttpUrl(url) {
-  if (typeof url !== "string" || url === "") {
+  if (typeof url !== "string") {
     return null;
   }
-  try {
-    const parsed = new URL(url, window.location.origin);
-    return parsed.protocol === "https:" || parsed.protocol === "http:"
-      ? parsed.href
-      : null;
-  } catch (error) {
-    console.warn("Ignoring invalid URL:", url, error);
-    return null;
-  }
+  const trimmed = url.trim();
+  return /^https?:\/\/[^\s]+$/i.test(trimmed) ? trimmed : null;
 }
 
 /**
@@ -211,7 +209,9 @@ function buildMeta(item, extra = []) {
  */
 function buildRow(children, href, ariaLabel) {
   const li = el("li");
-  const container = href ? el("a", "inbox-item") : el("div", "inbox-item");
+  const container = href
+    ? el("a", "inbox-item inbox-item-link")
+    : el("div", "inbox-item");
   if (href) {
     container.href = href;
     container.target = "_blank";
@@ -384,30 +384,42 @@ function setCount(id, count) {
 }
 
 /**
- * Fetches JSON and rejects on API errors or unexpected payloads.
+ * Fetches a JSON list and calls back with it, or with an error.
  * @param {string} url - Endpoint.
- * @returns {Promise<Array>} The list.
+ * @param {Function} onSuccess - Called with the list.
+ * @param {Function} onError - Called with an Error.
+ * @param {Function} [onDone] - Called after either callback.
  */
-function fetchList(url) {
-  return fetch(url)
-    .then((response) => response.json())
-    .then((data) => {
-      if (data && data.error) throw new Error(data.error);
-      if (!Array.isArray(data)) throw new Error("Unexpected response.");
-      return data;
+function fetchList(url, onSuccess, onError, onDone) {
+  $.getJSON(url)
+    .done((data) => {
+      if (data && data.error) {
+        onError(new Error(data.error));
+      } else if (!Array.isArray(data)) {
+        onError(new Error("Unexpected response."));
+      } else {
+        onSuccess(data);
+      }
+    })
+    .fail((jqXHR, textStatus, errorThrown) => {
+      onError(new Error(errorThrown || textStatus || "Request failed."));
+    })
+    .always(() => {
+      if (onDone) onDone();
     });
 }
 
 /**
  * Loads and renders the "Waiting on you" section.
- * @returns {Promise<void>} Settles when rendered.
+ * @param {Function} [onDone] - Called once the section is rendered.
  */
-function loadConfirmations() {
+function loadConfirmations(onDone) {
   const list = document.getElementById("waiting-on-you-list");
   showSkeleton(list, 2);
 
-  return fetchList("/api/v1/pending-confirmations")
-    .then((items) => {
+  fetchList(
+    "/api/v1/pending-confirmations",
+    (items) => {
       setCount("waiting-on-you-count", items.length);
       if (items.length === 0) {
         showEmpty(list, "fa-circle-check", "Nothing is waiting on you.");
@@ -415,16 +427,16 @@ function loadConfirmations() {
       }
       list.replaceChildren(...items.map(buildConfirmationRow));
       list.setAttribute("aria-busy", "false");
-    })
-    .catch((error) => {
+    },
+    (error) => {
       console.error("Error loading pending confirmations:", error);
       setCount("waiting-on-you-count", null);
-      showError(
-        list,
-        "Couldn't load what is waiting on you.",
-        loadConfirmations
+      showError(list, "Couldn't load what is waiting on you.", () =>
+        loadConfirmations()
       );
-    });
+    },
+    onDone
+  );
 }
 
 /**
@@ -486,47 +498,57 @@ function renderNotifications() {
 }
 
 /**
- * Loads unread notifications and renders them.
- * @returns {Promise<void>} Settles when rendered.
+ * Fills the type and repository filters from the loaded notifications.
  */
-function loadNotifications() {
+function updateFilters() {
+  const types = [...new Set(inboxState.notifications.map((n) => n.type))]
+    .filter(Boolean)
+    .map((t) => ({ value: t, label: describeNotificationType(t).label }))
+    .sort((a, b) => a.label.localeCompare(b.label));
+  const repos = [
+    ...new Set(
+      inboxState.notifications.map(
+        (n) => `${n.repositoryOwner}/${n.repositoryName}`
+      )
+    ),
+  ]
+    .sort()
+    .map((r) => ({ value: r, label: r }));
+
+  fillFilter(document.getElementById("notifications-type-filter"), types);
+  fillFilter(document.getElementById("notifications-repo-filter"), repos);
+}
+
+/**
+ * Loads unread notifications and renders them.
+ * @param {Function} [onDone] - Called once the section is rendered.
+ */
+function loadNotifications(onDone) {
   const list = document.getElementById("notifications-list");
   const toolbar = document.getElementById("notifications-toolbar");
   showSkeleton(list, 4);
 
-  return fetchList("/api/v1/notifications")
-    .then((items) => {
+  fetchList(
+    "/api/v1/notifications",
+    (items) => {
       inboxState.notifications = items.filter(
         (n) => n && typeof n === "object"
       );
       setCount("notifications-count", inboxState.notifications.length);
-
-      const types = [...new Set(inboxState.notifications.map((n) => n.type))]
-        .filter(Boolean)
-        .map((t) => ({ value: t, label: describeNotificationType(t).label }))
-        .sort((a, b) => a.label.localeCompare(b.label));
-      const repos = [
-        ...new Set(
-          inboxState.notifications.map(
-            (n) => `${n.repositoryOwner}/${n.repositoryName}`
-          )
-        ),
-      ]
-        .sort()
-        .map((r) => ({ value: r, label: r }));
-
-      fillFilter(document.getElementById("notifications-type-filter"), types);
-      fillFilter(document.getElementById("notifications-repo-filter"), repos);
+      updateFilters();
       toolbar.hidden = inboxState.notifications.length < 2;
-
       renderNotifications();
-    })
-    .catch((error) => {
+    },
+    (error) => {
       console.error("Error loading notifications:", error);
       setCount("notifications-count", null);
       toolbar.hidden = true;
-      showError(list, "Couldn't load your notifications.", loadNotifications);
-    });
+      showError(list, "Couldn't load your notifications.", () =>
+        loadNotifications()
+      );
+    },
+    onDone
+  );
 }
 
 /**
@@ -535,18 +557,25 @@ function loadNotifications() {
 function refreshInbox() {
   const button = document.getElementById("inbox-refresh-btn");
   const icon = button.querySelector("i");
-  button.disabled = true;
-  icon.classList.add("fa-spin");
+  const lastUpdated = document.getElementById("inbox-last-updated");
+  let pending = 2;
 
-  Promise.allSettled([loadConfirmations(), loadNotifications()]).finally(() => {
+  const finish = () => {
+    pending -= 1;
+    if (pending > 0) return;
     button.disabled = false;
     icon.classList.remove("fa-spin");
-    document.getElementById("inbox-last-updated").textContent =
-      `Updated ${new Date().toLocaleTimeString([], {
-        hour: "2-digit",
-        minute: "2-digit",
-      })}`;
-  });
+    const time = new Date().toLocaleTimeString([], {
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+    lastUpdated.textContent = `Updated ${time}`;
+  };
+
+  button.disabled = true;
+  icon.classList.add("fa-spin");
+  loadConfirmations(finish);
+  loadNotifications(finish);
 }
 
 document.addEventListener("DOMContentLoaded", () => {
