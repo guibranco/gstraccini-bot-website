@@ -1,0 +1,567 @@
+/**
+ * Notifications page: "Waiting on you" (pending confirmations) and unread
+ * notifications, with search and type/repository filters.
+ *
+ * The old "Pending actions" section is gone: the service writes a
+ * pending_actions row as a copy of every notification it creates, so it always
+ * showed the same items. Pending confirmations are what actually wait on a
+ * decision from the user.
+ */
+
+const NOTIFICATION_TYPES = {
+  pull_request_ready_to_merge: {
+    label: "Ready to merge",
+    icon: "fa-code-merge",
+    tone: "success",
+  },
+};
+
+const CONFIRMATION_KINDS = {
+  version_bump: { label: "Version bump", icon: "fa-tag", tone: "primary" },
+  infisical_ignore: {
+    label: ".infisicalignore approval",
+    icon: "fa-shield-halved",
+    tone: "info",
+  },
+  breaking_change: {
+    label: "Breaking change",
+    icon: "fa-triangle-exclamation",
+    tone: "danger",
+  },
+};
+
+const inboxState = {
+  notifications: [],
+};
+
+/**
+ * Turns an unknown snake_case value into a readable label.
+ * @param {string} value - Raw value.
+ * @returns {string} Readable label.
+ */
+function humanize(value) {
+  if (typeof value !== "string" || value === "") {
+    return "Other";
+  }
+  const text = value.replace(/[_-]+/g, " ").trim();
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/**
+ * Returns label, icon and colour for a notification type.
+ * @param {string} type - Notification type.
+ * @returns {{label: string, icon: string, tone: string}} Display info.
+ */
+function describeNotificationType(type) {
+  return (
+    NOTIFICATION_TYPES[type] || {
+      label: humanize(type),
+      icon: "fa-bell",
+      tone: "secondary",
+    }
+  );
+}
+
+/**
+ * Returns label, icon and colour for a pending confirmation kind.
+ * @param {string} kind - Confirmation kind.
+ * @returns {{label: string, icon: string, tone: string}} Display info.
+ */
+function describeConfirmationKind(kind) {
+  return (
+    CONFIRMATION_KINDS[kind] || {
+      label: humanize(kind),
+      icon: "fa-circle-question",
+      tone: "secondary",
+    }
+  );
+}
+
+/**
+ * Returns a safe http(s) URL, or null when missing or invalid.
+ * @param {unknown} url - URL from the API.
+ * @returns {string|null} The URL, or null.
+ */
+function safeHttpUrl(url) {
+  if (typeof url !== "string" || url === "") {
+    return null;
+  }
+  try {
+    const parsed = new URL(url, window.location.origin);
+    return parsed.protocol === "https:" || parsed.protocol === "http:"
+      ? parsed.href
+      : null;
+  } catch (error) {
+    console.warn("Ignoring invalid URL:", url, error);
+    return null;
+  }
+}
+
+/**
+ * Parses a "YYYY-MM-DD HH:MM:SS" timestamp from the API.
+ * @param {unknown} value - Timestamp.
+ * @returns {Date|null} The date, or null when it can't be read.
+ */
+function parseApiDate(value) {
+  if (typeof value !== "string" || value === "") {
+    return null;
+  }
+  const date = new Date(value.replace(" ", "T"));
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
+/**
+ * Describes how long ago a date was, at day granularity (the API timestamps
+ * carry no time zone, so finer precision could be off by a few hours).
+ * @param {Date} date - The date.
+ * @returns {string} e.g. "Today", "Yesterday", "3 days ago".
+ */
+function describeAge(date) {
+  const startOfDay = (d) =>
+    new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const days = Math.round((startOfDay(new Date()) - startOfDay(date)) / 864e5);
+
+  if (days <= 0) return "Today";
+  if (days === 1) return "Yesterday";
+  if (days < 7) return `${days} days ago`;
+  if (days < 30) {
+    const weeks = Math.floor(days / 7);
+    return weeks === 1 ? "1 week ago" : `${weeks} weeks ago`;
+  }
+  return date.toLocaleDateString(undefined, {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+/**
+ * Creates an element with a class and optional text.
+ * @param {string} tag - Tag name.
+ * @param {string} [className] - CSS classes.
+ * @param {string} [text] - Text content.
+ * @returns {HTMLElement} The element.
+ */
+function el(tag, className, text) {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (text !== undefined) element.textContent = text;
+  return element;
+}
+
+/**
+ * Creates a Font Awesome icon element.
+ * @param {string} icon - Icon class, e.g. "fa-bell".
+ * @param {string} [extra] - Extra classes.
+ * @returns {HTMLElement} The icon.
+ */
+function iconEl(icon, extra) {
+  const i = el("i", `fas ${icon}${extra ? ` ${extra}` : ""}`);
+  i.setAttribute("aria-hidden", "true");
+  return i;
+}
+
+/**
+ * Builds the meta line: repository, pull request number and age.
+ * @param {object} item - Notification or confirmation.
+ * @param {string[]} [extra] - Extra parts appended at the end.
+ * @returns {HTMLElement} The meta line.
+ */
+function buildMeta(item, extra = []) {
+  const meta = el("div", "inbox-item-meta");
+  const repo = [item.repositoryOwner, item.repositoryName]
+    .filter(Boolean)
+    .join("/");
+  const parts = [];
+
+  if (repo) {
+    const repoPart = el("span");
+    repoPart.append(iconEl("fa-book-bookmark", "me-1"), repo);
+    parts.push(repoPart);
+  }
+  if (item.pullRequestNumber) {
+    const prPart = el("span");
+    prPart.append(
+      iconEl("fa-code-pull-request", "me-1"),
+      `#${item.pullRequestNumber}`
+    );
+    parts.push(prPart);
+  }
+  const created = parseApiDate(item.createdAt);
+  if (created) {
+    const agePart = el("span", "", describeAge(created));
+    agePart.title = item.createdAt;
+    parts.push(agePart);
+  }
+  extra.forEach((text) => parts.push(el("span", "", text)));
+
+  parts.forEach((part, index) => {
+    if (index > 0) meta.append(el("span", "inbox-dot", "·"));
+    meta.append(part);
+  });
+  return meta;
+}
+
+/**
+ * Wraps item content in a link to GitHub when the item has a URL.
+ * @param {HTMLElement[]} children - Item content.
+ * @param {string|null} href - Link target.
+ * @param {string} ariaLabel - Accessible name.
+ * @returns {HTMLLIElement} The list item.
+ */
+function buildRow(children, href, ariaLabel) {
+  const li = el("li");
+  const container = href ? el("a", "inbox-item") : el("div", "inbox-item");
+  if (href) {
+    container.href = href;
+    container.target = "_blank";
+    container.rel = "noopener noreferrer";
+    container.setAttribute("aria-label", ariaLabel);
+  }
+  container.append(...children);
+  if (href) {
+    container.append(
+      iconEl("fa-arrow-up-right-from-square", "inbox-item-external")
+    );
+  }
+  li.append(container);
+  return li;
+}
+
+/**
+ * Builds the round, coloured icon at the start of a row.
+ * @param {{icon: string, tone: string}} info - Display info.
+ * @returns {HTMLElement} The avatar.
+ */
+function buildAvatar(info) {
+  const avatar = el("span", `inbox-avatar text-bg-${info.tone}`);
+  avatar.append(iconEl(info.icon));
+  return avatar;
+}
+
+/**
+ * Builds one notification row.
+ * @param {object} notification - Notification from the API.
+ * @returns {HTMLLIElement} The row.
+ */
+function buildNotificationRow(notification) {
+  const info = describeNotificationType(notification.type);
+  const title =
+    typeof notification.title === "string" && notification.title !== ""
+      ? notification.title
+      : "(untitled)";
+
+  const body = el("div", "inbox-item-body");
+  const heading = el("div", "inbox-item-heading");
+  heading.append(
+    el("span", "inbox-item-title", title),
+    el(
+      "span",
+      `badge rounded-pill text-bg-${info.tone} bg-opacity-75`,
+      info.label
+    )
+  );
+  body.append(heading);
+  if (typeof notification.message === "string" && notification.message) {
+    body.append(el("div", "inbox-item-text", notification.message));
+  }
+  body.append(buildMeta(notification));
+
+  return buildRow(
+    [buildAvatar(info), body],
+    safeHttpUrl(notification.url),
+    `Open notification on GitHub: ${title}`
+  );
+}
+
+/**
+ * Builds one pending confirmation row.
+ * @param {object} confirmation - Pending confirmation from the API.
+ * @returns {HTMLLIElement} The row.
+ */
+function buildConfirmationRow(confirmation) {
+  const info = describeConfirmationKind(confirmation.kind);
+  const prTitle =
+    typeof confirmation.pullRequestTitle === "string" &&
+    confirmation.pullRequestTitle !== ""
+      ? confirmation.pullRequestTitle
+      : `Pull request #${confirmation.pullRequestNumber}`;
+
+  const body = el("div", "inbox-item-body");
+  const heading = el("div", "inbox-item-heading");
+  heading.append(
+    el("span", "inbox-item-title", prTitle),
+    el("span", `badge rounded-pill text-bg-${info.tone}`, info.label)
+  );
+  body.append(heading);
+
+  const extra = [];
+  if (confirmation.pullRequestAuthor) {
+    extra.push(`by ${confirmation.pullRequestAuthor}`);
+  }
+  if (confirmation.reminderCount > 0) {
+    extra.push(
+      confirmation.reminderCount === 1
+        ? "Reminded once"
+        : `Reminded ${confirmation.reminderCount} times`
+    );
+  }
+  body.append(buildMeta(confirmation, extra));
+
+  return buildRow(
+    [buildAvatar(info), body],
+    safeHttpUrl(confirmation.url),
+    `Open the comment waiting for your choice: ${info.label} on ${prTitle}`
+  );
+}
+
+/**
+ * Shows placeholder rows while a list loads.
+ * @param {HTMLElement} list - The list.
+ * @param {number} count - Number of rows.
+ */
+function showSkeleton(list, count) {
+  list.setAttribute("aria-busy", "true");
+  const rows = [];
+  for (let i = 0; i < count; i++) {
+    const li = el("li");
+    const row = el("div", "inbox-item inbox-skeleton placeholder-glow");
+    const body = el("div", "inbox-item-body");
+    body.append(
+      el("span", "placeholder col-7 d-block mb-2"),
+      el("span", "placeholder placeholder-sm col-4 d-block")
+    );
+    row.append(el("span", "inbox-avatar placeholder"), body);
+    li.append(row);
+    rows.push(li);
+  }
+  list.replaceChildren(...rows);
+}
+
+/**
+ * Shows an empty state in a list.
+ * @param {HTMLElement} list - The list.
+ * @param {string} icon - Icon class.
+ * @param {string} text - Message.
+ */
+function showEmpty(list, icon, text) {
+  const li = el("li", "inbox-empty");
+  li.append(iconEl(icon, "fa-2x mb-2 d-block"), el("span", "", text));
+  list.replaceChildren(li);
+  list.setAttribute("aria-busy", "false");
+}
+
+/**
+ * Shows an error with a retry button in a list.
+ * @param {HTMLElement} list - The list.
+ * @param {string} message - Error message.
+ * @param {Function} retry - Called when the user retries.
+ */
+function showError(list, message, retry) {
+  const li = el(
+    "li",
+    "alert alert-danger d-flex align-items-center gap-2 mb-0"
+  );
+  li.append(iconEl("fa-circle-exclamation"), el("span", "me-auto", message));
+  const button = el("button", "btn btn-sm btn-outline-danger", "Try again");
+  button.type = "button";
+  button.addEventListener("click", retry);
+  li.append(button);
+  list.replaceChildren(li);
+  list.setAttribute("aria-busy", "false");
+}
+
+/**
+ * Shows or hides a count badge.
+ * @param {string} id - Badge element id.
+ * @param {number|null} count - Count, or null to hide.
+ */
+function setCount(id, count) {
+  const badge = document.getElementById(id);
+  if (!badge) return;
+  badge.textContent = count ? String(count) : "";
+  badge.classList.toggle("d-none", !count);
+}
+
+/**
+ * Fetches JSON and rejects on API errors or unexpected payloads.
+ * @param {string} url - Endpoint.
+ * @returns {Promise<Array>} The list.
+ */
+function fetchList(url) {
+  return fetch(url)
+    .then((response) => response.json())
+    .then((data) => {
+      if (data && data.error) throw new Error(data.error);
+      if (!Array.isArray(data)) throw new Error("Unexpected response.");
+      return data;
+    });
+}
+
+/**
+ * Loads and renders the "Waiting on you" section.
+ * @returns {Promise<void>} Settles when rendered.
+ */
+function loadConfirmations() {
+  const list = document.getElementById("waiting-on-you-list");
+  showSkeleton(list, 2);
+
+  return fetchList("/api/v1/pending-confirmations")
+    .then((items) => {
+      setCount("waiting-on-you-count", items.length);
+      if (items.length === 0) {
+        showEmpty(list, "fa-circle-check", "Nothing is waiting on you.");
+        return;
+      }
+      list.replaceChildren(...items.map(buildConfirmationRow));
+      list.setAttribute("aria-busy", "false");
+    })
+    .catch((error) => {
+      console.error("Error loading pending confirmations:", error);
+      setCount("waiting-on-you-count", null);
+      showError(
+        list,
+        "Couldn't load what is waiting on you.",
+        loadConfirmations
+      );
+    });
+}
+
+/**
+ * Fills a filter dropdown with the distinct values found, keeping the
+ * current selection when it still exists.
+ * @param {HTMLSelectElement} select - The dropdown.
+ * @param {Array<{value: string, label: string}>} options - Options.
+ */
+function fillFilter(select, options) {
+  const current = select.value;
+  const first = select.options[0];
+  select.replaceChildren(first);
+  options.forEach(({ value, label }) => {
+    const option = el("option", "", label);
+    option.value = value;
+    select.append(option);
+  });
+  select.value = options.some((o) => o.value === current) ? current : "";
+}
+
+/**
+ * Renders the notifications list using the search and filters.
+ */
+function renderNotifications() {
+  const list = document.getElementById("notifications-list");
+  const query = document
+    .getElementById("notifications-search")
+    .value.trim()
+    .toLowerCase();
+  const type = document.getElementById("notifications-type-filter").value;
+  const repo = document.getElementById("notifications-repo-filter").value;
+  const all = inboxState.notifications;
+
+  if (all.length === 0) {
+    showEmpty(
+      list,
+      "fa-inbox",
+      "You're all caught up. No unread notifications."
+    );
+    return;
+  }
+
+  const visible = all.filter((n) => {
+    const fullRepo = `${n.repositoryOwner}/${n.repositoryName}`;
+    if (type && n.type !== type) return false;
+    if (repo && fullRepo !== repo) return false;
+    if (!query) return true;
+    return [n.title, n.message, fullRepo]
+      .filter((v) => typeof v === "string")
+      .some((v) => v.toLowerCase().includes(query));
+  });
+
+  if (visible.length === 0) {
+    showEmpty(list, "fa-filter", "No notifications match these filters.");
+    return;
+  }
+  list.replaceChildren(...visible.map(buildNotificationRow));
+  list.setAttribute("aria-busy", "false");
+}
+
+/**
+ * Loads unread notifications and renders them.
+ * @returns {Promise<void>} Settles when rendered.
+ */
+function loadNotifications() {
+  const list = document.getElementById("notifications-list");
+  const toolbar = document.getElementById("notifications-toolbar");
+  showSkeleton(list, 4);
+
+  return fetchList("/api/v1/notifications")
+    .then((items) => {
+      inboxState.notifications = items.filter(
+        (n) => n && typeof n === "object"
+      );
+      setCount("notifications-count", inboxState.notifications.length);
+
+      const types = [...new Set(inboxState.notifications.map((n) => n.type))]
+        .filter(Boolean)
+        .map((t) => ({ value: t, label: describeNotificationType(t).label }))
+        .sort((a, b) => a.label.localeCompare(b.label));
+      const repos = [
+        ...new Set(
+          inboxState.notifications.map(
+            (n) => `${n.repositoryOwner}/${n.repositoryName}`
+          )
+        ),
+      ]
+        .sort()
+        .map((r) => ({ value: r, label: r }));
+
+      fillFilter(document.getElementById("notifications-type-filter"), types);
+      fillFilter(document.getElementById("notifications-repo-filter"), repos);
+      toolbar.hidden = inboxState.notifications.length < 2;
+
+      renderNotifications();
+    })
+    .catch((error) => {
+      console.error("Error loading notifications:", error);
+      setCount("notifications-count", null);
+      toolbar.hidden = true;
+      showError(list, "Couldn't load your notifications.", loadNotifications);
+    });
+}
+
+/**
+ * Reloads both sections and updates the "last updated" text.
+ */
+function refreshInbox() {
+  const button = document.getElementById("inbox-refresh-btn");
+  const icon = button.querySelector("i");
+  button.disabled = true;
+  icon.classList.add("fa-spin");
+
+  Promise.allSettled([loadConfirmations(), loadNotifications()]).finally(() => {
+    button.disabled = false;
+    icon.classList.remove("fa-spin");
+    document.getElementById("inbox-last-updated").textContent =
+      `Updated ${new Date().toLocaleTimeString([], {
+        hour: "2-digit",
+        minute: "2-digit",
+      })}`;
+  });
+}
+
+document.addEventListener("DOMContentLoaded", () => {
+  document
+    .getElementById("inbox-refresh-btn")
+    .addEventListener("click", refreshInbox);
+  document
+    .getElementById("notifications-search")
+    .addEventListener("input", renderNotifications);
+  document
+    .getElementById("notifications-type-filter")
+    .addEventListener("change", renderNotifications);
+  document
+    .getElementById("notifications-repo-filter")
+    .addEventListener("change", renderNotifications);
+
+  refreshInbox();
+});
