@@ -147,22 +147,25 @@ function processNotifications(notifications) {
   // Items come from the GStraccini API (via /api/v1/notifications), not straight from GitHub:
   // { type, title, url, repositoryOwner, repositoryName, ... }, newest first.
   // The popup shows one per type per repository; the full list is on notifications.php.
-  groupNotificationsByTypeAndRepository(notifications).forEach(({ notification, collapsed }) => {
-    const title =
-      typeof notification.title === "string" && notification.title !== ""
-        ? notification.title
-        : "(untitled)";
-    const repo = [notification.repositoryOwner, notification.repositoryName]
-      .filter(Boolean)
-      .join("/");
-    const baseLabel = repo ? `${title} - ${repo}` : title;
-    const label = collapsed > 0 ? `${baseLabel} (+${collapsed} more)` : baseLabel;
-    const href = toSafeHref(notification.url);
+  groupNotificationsByTypeAndRepository(notifications).forEach(
+    ({ notification, collapsed }) => {
+      const title =
+        typeof notification.title === "string" && notification.title !== ""
+          ? notification.title
+          : "(untitled)";
+      const repo = [notification.repositoryOwner, notification.repositoryName]
+        .filter(Boolean)
+        .join("/");
+      const baseLabel = repo ? `${title} - ${repo}` : title;
+      const label =
+        collapsed > 0 ? `${baseLabel} (+${collapsed} more)` : baseLabel;
+      const href = toSafeHref(notification.url);
 
-    notificationsMenu.appendChild(
-      createLinkItem(href, label, `Notification: ${title}`)
-    );
-  });
+      notificationsMenu.appendChild(
+        createLinkItem(href, label, `Notification: ${title}`)
+      );
+    }
+  );
   notificationCount.textContent =
     notifications.length > 9 ? "9+" : notifications.length;
 }
