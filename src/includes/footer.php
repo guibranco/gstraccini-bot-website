@@ -15,5 +15,5 @@
 <script src="https://code.jquery.com/jquery-3.6.0.min.js"></script>
 <script src="https://cdn.jsdelivr.net/npm/@popperjs/core@2.11.5/dist/umd/popper.min.js"></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/bootstrap/5.3.3/js/bootstrap.bundle.min.js"></script>
-<script src="static/main.js"></script>
-<script src="static/notifications.js"></script>
+<script src="static/main.js?v=<?php echo filemtime(__DIR__ . "/../static/main.js"); ?>"></script>
+<script src="static/notifications.js?v=<?php echo filemtime(__DIR__ . "/../static/notifications.js"); ?>"></script>
