@@ -376,7 +376,7 @@ footer nav ul li a:hover {
   max-width: calc(100vw - 2rem);
   border-radius: 8px;
   overflow: hidden;
-  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.2), 0 2px 4px rgba(0, 0, 0, 0.1);
+  box-shadow: 0 12px 28px rgb(0 0 0 / 20%), 0 2px 4px rgb(0 0 0 / 10%);
 }
 
 .notifications-dropdown .notifications-header {
@@ -399,7 +399,7 @@ footer nav ul li a:hover {
 }
 
 .notifications-dropdown .notifications-header-link:hover {
-  background-color: var(--bs-tertiary-bg, rgba(0, 0, 0, 0.05));
+  background-color: var(--bs-tertiary-bg, rgb(0 0 0 / 5%));
 }
 
 .notifications-dropdown .notifications-scroll {
@@ -421,7 +421,7 @@ footer nav ul li a:hover {
 
 .notifications-dropdown .notification-item:hover,
 .notifications-dropdown .notification-item:focus {
-  background-color: var(--bs-tertiary-bg, rgba(0, 0, 0, 0.05));
+  background-color: var(--bs-tertiary-bg, rgb(0 0 0 / 5%));
 }
 
 .notifications-dropdown .notification-icon {
@@ -433,7 +433,7 @@ footer nav ul li a:hover {
   align-items: center;
   justify-content: center;
   background-color: var(--bs-primary);
-  color: #fff;
+  color: rgb(255 255 255);
 }
 
 .notifications-dropdown .notification-body {
@@ -449,13 +449,13 @@ footer nav ul li a:hover {
 
 .notifications-dropdown .notification-meta {
   font-size: 0.8rem;
-  color: var(--bs-secondary-color, #65676b);
+  color: var(--bs-secondary-color, rgb(101 103 107));
   margin-top: 2px;
 }
 
 .notifications-dropdown .notifications-empty {
   padding: 16px 8px;
-  color: var(--bs-secondary-color, #65676b);
+  color: var(--bs-secondary-color, rgb(101 103 107));
   text-align: center;
 }
 
