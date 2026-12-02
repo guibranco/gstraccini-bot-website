@@ -369,3 +369,20 @@ footer nav ul li a:hover {
     font-size: 0.9em;
   }
 }
+
+/* Header notifications popup: the list scrolls, the "View all" footer stays pinned. */
+.notifications-dropdown {
+  width: 360px;
+  max-width: calc(100vw - 2rem);
+}
+
+.notifications-dropdown .notifications-scroll {
+  max-height: 320px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.notifications-dropdown .notifications-scroll .dropdown-item {
+  white-space: normal;
+  word-break: break-word;
+}

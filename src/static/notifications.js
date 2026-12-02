@@ -62,10 +62,42 @@ function fetchNotifications() {
     .catch((error) => {
       console.error("Error:", error);
       showNotificationsError("Failed to load notifications.");
-    })
-    .finally(() => {
-      createViewAll();
     });
+}
+
+/**
+ * Keeps only one notification per type per repository for the popup.
+ * The API returns notifications newest first, so the first one seen for each
+ * type/repository pair is the latest; the others are counted as collapsed.
+ * @param {Array<object>} notifications - Notifications from the API.
+ * @returns {Array<{notification: object, collapsed: number}>} One entry per type/repository pair.
+ */
+function groupNotificationsByTypeAndRepository(notifications) {
+  const groups = new Map();
+
+  notifications.forEach((notification) => {
+    if (!notification || typeof notification !== "object") {
+      console.warn("Skipping malformed notification:", notification);
+      return;
+    }
+
+    const key = [
+      notification.type ?? "",
+      notification.repositoryOwner ?? "",
+      notification.repositoryName ?? "",
+    ]
+      .join("\u0000")
+      .toLowerCase();
+
+    const group = groups.get(key);
+    if (group) {
+      group.collapsed += 1;
+    } else {
+      groups.set(key, { notification, collapsed: 0 });
+    }
+  });
+
+  return Array.from(groups.values());
 }
 
 /**
@@ -113,46 +145,29 @@ function processNotifications(notifications) {
   }
 
   // Items come from the GStraccini API (via /api/v1/notifications), not straight from GitHub:
-  // { title, url, repositoryOwner, repositoryName }
-  notifications.forEach((notification) => {
-    if (!notification || typeof notification !== "object") {
-      console.warn("Skipping malformed notification:", notification);
-      return;
+  // { type, title, url, repositoryOwner, repositoryName, ... }, newest first.
+  // The popup shows one per type per repository; the full list is on notifications.php.
+  groupNotificationsByTypeAndRepository(notifications).forEach(
+    ({ notification, collapsed }) => {
+      const title =
+        typeof notification.title === "string" && notification.title !== ""
+          ? notification.title
+          : "(untitled)";
+      const repo = [notification.repositoryOwner, notification.repositoryName]
+        .filter(Boolean)
+        .join("/");
+      const baseLabel = repo ? `${title} - ${repo}` : title;
+      const label =
+        collapsed > 0 ? `${baseLabel} (+${collapsed} more)` : baseLabel;
+      const href = toSafeHref(notification.url);
+
+      notificationsMenu.appendChild(
+        createLinkItem(href, label, `Notification: ${title}`)
+      );
     }
-
-    const title =
-      typeof notification.title === "string" && notification.title !== ""
-        ? notification.title
-        : "(untitled)";
-    const repo = [notification.repositoryOwner, notification.repositoryName]
-      .filter(Boolean)
-      .join("/");
-    const label = repo ? `${title} - ${repo}` : title;
-    const href = toSafeHref(notification.url);
-
-    notificationsMenu.appendChild(
-      createLinkItem(href, label, `Notification: ${title}`)
-    );
-  });
+  );
   notificationCount.textContent =
     notifications.length > 9 ? "9+" : notifications.length;
-}
-
-/**
- * Appends the divider and "View all notifications" link to the dropdown.
- */
-function createViewAll() {
-  const notificationsMenu = document.getElementById("notificationsMenu");
-
-  const listDivider = document.createElement("li");
-  const divider = document.createElement("hr");
-  divider.className = "dropdown-divider";
-  listDivider.appendChild(divider);
-  notificationsMenu.appendChild(listDivider);
-
-  notificationsMenu.appendChild(
-    createLinkItem("notifications.php", "View all notifications")
-  );
 }
 
 /**
