@@ -31,7 +31,6 @@ function proxyJsonFromUpstream(string $url, string $resourceName, array $extraHe
     $httpCode = curl_getinfo($curl, CURLINFO_HTTP_CODE);
     $durationMs = (int) round(curl_getinfo($curl, CURLINFO_TOTAL_TIME) * 1000);
     $curlError = curl_error($curl);
-    curl_close($curl);
 
     if ($response === false || $curlError) {
         logError(
@@ -137,7 +136,6 @@ function sendJsonToUpstream(string $url, string $method, ?array $body, array $ex
     $httpCode = curl_getinfo($curl, CURLINFO_HTTP_CODE);
     $durationMs = (int) round(curl_getinfo($curl, CURLINFO_TOTAL_TIME) * 1000);
     $curlError = curl_error($curl);
-    curl_close($curl);
 
     // Request bodies are intentionally never logged: they may carry passwords, codes or API keys.
     if ($response === false || $curlError) {
