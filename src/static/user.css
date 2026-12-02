@@ -463,3 +463,146 @@ footer nav ul li a:hover {
   padding: 12px 8px;
   border-radius: 8px;
 }
+
+/* Notifications page: "Waiting on you" + unread notifications. */
+.inbox-page {
+  max-width: 960px;
+}
+
+.inbox-page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-bottom: 1.5rem;
+}
+
+.inbox-section {
+  margin-bottom: 2rem;
+  padding: 1rem;
+  border: 1px solid var(--bs-border-color);
+  border-radius: 12px;
+  background-color: var(--bs-body-bg);
+}
+
+.inbox-section-header {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  margin-bottom: 0.75rem;
+}
+
+.inbox-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.inbox-toolbar .inbox-search {
+  flex: 1 1 260px;
+}
+
+.inbox-toolbar .inbox-filter {
+  flex: 0 1 200px;
+  width: auto;
+}
+
+.inbox-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.inbox-item {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 10px 36px 10px 10px;
+  border-radius: 8px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.inbox-item-link:hover,
+.inbox-item-link:focus-visible {
+  background-color: var(--bs-tertiary-bg);
+  color: inherit;
+}
+
+.inbox-avatar {
+  flex: 0 0 40px;
+  width: 40px;
+  height: 40px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.inbox-item-body {
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.inbox-item-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.inbox-item-title {
+  font-weight: 600;
+  word-break: break-word;
+}
+
+.inbox-item-text {
+  margin-top: 2px;
+  color: var(--bs-body-color);
+  word-break: break-word;
+}
+
+.inbox-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.35rem;
+  margin-top: 4px;
+  font-size: 0.8rem;
+  color: var(--bs-secondary-color);
+}
+
+.inbox-dot {
+  opacity: 0.6;
+}
+
+.inbox-item-external {
+  position: absolute;
+  top: 14px;
+  right: 12px;
+  font-size: 0.75rem;
+  color: var(--bs-secondary-color);
+  opacity: 0;
+  transition: opacity 0.15s ease-in-out;
+}
+
+.inbox-item-link:hover .inbox-item-external,
+.inbox-item-link:focus-visible .inbox-item-external {
+  opacity: 1;
+}
+
+.inbox-empty {
+  padding: 2rem 1rem;
+  text-align: center;
+  color: var(--bs-secondary-color);
+}
+
+.inbox-skeleton .inbox-avatar {
+  background-color: var(--bs-secondary-bg);
+}

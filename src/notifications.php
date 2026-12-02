@@ -25,91 +25,61 @@ $title = "Notifications";
 <body>
     <?php require_once 'includes/header.php'; ?>
 
-    <div class="container mt-5">
-        <h2>Pending Actions</h2>
-        <div class="list-group mb-5" id="pending-actions-list"></div>
-
-        <h2>Notifications</h2>
-
-        <div class="mb-3">
-            <button class="btn btn-primary" id="refresh-notifications-btn">
-                <i class="fas fa-rotate"></i> Refresh
-            </button>
+    <main class="container inbox-page my-4">
+        <div class="inbox-page-header">
+            <div>
+                <h1 class="h3 mb-1">Notifications</h1>
+                <p class="text-body-secondary mb-0">What the bot needs from you, and what happened in your repositories.</p>
+            </div>
+            <div class="d-flex align-items-center gap-2">
+                <small class="text-body-secondary" id="inbox-last-updated" aria-live="polite"></small>
+                <button type="button" class="btn btn-outline-primary btn-sm" id="inbox-refresh-btn">
+                    <i class="fas fa-rotate" aria-hidden="true"></i> Refresh
+                </button>
+            </div>
         </div>
 
-        <div class="list-group" id="notifications-list"></div>
+        <section class="inbox-section" aria-labelledby="waiting-on-you-heading">
+            <div class="inbox-section-header">
+                <h2 class="h5 mb-0" id="waiting-on-you-heading">
+                    <i class="fas fa-hand-point-right text-warning me-2" aria-hidden="true"></i>Waiting on you
+                    <span class="badge rounded-pill text-bg-warning ms-1 d-none" id="waiting-on-you-count"></span>
+                </h2>
+                <small class="text-body-secondary">Bot comments that need you to pick an option on the pull request.</small>
+            </div>
+            <ul class="inbox-list" id="waiting-on-you-list" aria-busy="true"></ul>
+        </section>
 
-    </div>
+        <section class="inbox-section" aria-labelledby="notifications-heading">
+            <div class="inbox-section-header">
+                <h2 class="h5 mb-0" id="notifications-heading">
+                    <i class="fas fa-bell text-primary me-2" aria-hidden="true"></i>Unread notifications
+                    <span class="badge rounded-pill text-bg-primary ms-1 d-none" id="notifications-count"></span>
+                </h2>
+            </div>
 
+            <div class="inbox-toolbar" id="notifications-toolbar" hidden>
+                <div class="input-group input-group-sm inbox-search">
+                    <span class="input-group-text"><i class="fas fa-magnifying-glass" aria-hidden="true"></i></span>
+                    <input type="search" class="form-control" id="notifications-search"
+                        placeholder="Search title, message or repository" aria-label="Search notifications">
+                </div>
+                <select class="form-select form-select-sm inbox-filter" id="notifications-type-filter"
+                    aria-label="Filter by type">
+                    <option value="">All types</option>
+                </select>
+                <select class="form-select form-select-sm inbox-filter" id="notifications-repo-filter"
+                    aria-label="Filter by repository">
+                    <option value="">All repositories</option>
+                </select>
+            </div>
+
+            <ul class="inbox-list" id="notifications-list" aria-busy="true"></ul>
+        </section>
+    </main>
 
     <?php require_once "includes/footer.php"; ?>
-    <script>
-        function fetchNotifications() {
-            fetch('/api/v1/notifications')
-                .then(response => response.json())
-                .then(data => {
-                    if (data.error) {
-                        showErrorMessage('#notifications-list', data.error);
-                        return;
-                    }
-                    renderListItems('#notifications-list', data, 'fa-envelope', 'No unread notifications.');
-                })
-                .catch(error => {
-                    console.error('Error:', error);
-                    showErrorMessage('#notifications-list', 'Failed to load notifications.');
-                });
-        }
-
-        function fetchPendingActions() {
-            fetch('/api/v1/pending-actions')
-                .then(response => response.json())
-                .then(data => {
-                    if (data.error) {
-                        showErrorMessage('#pending-actions-list', data.error);
-                        return;
-                    }
-                    renderListItems('#pending-actions-list', data, 'fa-exclamation-circle', 'No pending actions.');
-                })
-                .catch(error => {
-                    console.error('Error:', error);
-                    showErrorMessage('#pending-actions-list', 'Failed to load pending actions.');
-                });
-        }
-
-        function showErrorMessage(listSelector, message) {
-            $(listSelector).html(`<div class="list-group-item text-bg-danger">${escapeHtml(message)}</div>`);
-        }
-
-        function renderListItems(listSelector, items, icon, emptyText) {
-            const $list = $(listSelector);
-            $list.empty();
-
-            if (!items || items.length === 0) {
-                $list.html(`<div class="list-group-item">${escapeHtml(emptyText)}</div>`);
-                return;
-            }
-
-            items.forEach(item => {
-                const repo = `${item.repositoryOwner}/${item.repositoryName}`;
-                const url = item.url ? encodeURI(item.url) : '#';
-                $list.append(`
-                <a href="${url}" target="_blank" class="list-group-item list-group-item-action">
-                    <i class="fas ${icon}"></i> ${escapeHtml(item.title)} - ${escapeHtml(repo)}
-                </a>
-            `);
-            });
-        }
-
-        $('#refresh-notifications-btn').on('click', function () {
-            fetchNotifications();
-        });
-
-        $(document).ready(function () {
-            fetchNotifications();
-            fetchPendingActions();
-        });
-    </script>
-
+    <script src="static/notifications-page.js?v=<?php echo filemtime(__DIR__ . "/static/notifications-page.js"); ?>"></script>
 </body>
 
 </html>
