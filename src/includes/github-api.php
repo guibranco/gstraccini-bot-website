@@ -52,7 +52,6 @@ function loadData($url, $token)
             ],
             'remote-calls'
         );
-        curl_close($curl);
         return null;
     }
 
@@ -77,13 +76,10 @@ function loadData($url, $token)
             ],
             'remote-calls'
         );
-        curl_close($curl);
         return null;
     }
     $header     = substr($response, 0, $headerSize);
     $body       = json_decode(substr($response, $headerSize), true);
-
-    curl_close($curl);
 
     if (json_last_error() !== JSON_ERROR_NONE) {
         logError(

@@ -240,8 +240,6 @@ class GitHubOAuthHandler
         $error = curl_error($curl);
         $method = $postData !== null ? 'POST' : 'GET';
 
-        curl_close($curl);
-
         if ($response === false) {
             logError(
                 "Remote {method} {url} failed after {durationMs} ms: {error}",

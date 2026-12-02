@@ -32,7 +32,6 @@ function checkServiceHealth(string $url): array
 
     if ($response === false) {
         $error = curl_error($curl);
-        curl_close($curl);
         throw new Exception('cURL error: ' . $error);
     }
 
@@ -54,8 +53,6 @@ function checkServiceHealth(string $url): array
             break;
         }
     }
-
-    curl_close($curl);
 
     $status = ($httpCode === 200 && strtolower(trim($body)) === 'healthy') ? 'Operational' : 'Failure';
 
