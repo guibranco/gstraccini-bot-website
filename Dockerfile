@@ -1,4 +1,4 @@
-FROM php:8.6.0RC7-apache
+FROM php:8.6.0-apache
 
 RUN a2enmod rewrite \
     && apt-get clean \
