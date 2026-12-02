@@ -92,7 +92,7 @@ function safeHttpUrl(url) {
     return null;
   }
   const trimmed = url.trim();
-  return /^https?:\/\/[^\s]+$/i.test(trimmed) ? trimmed : null;
+  return /^https?:\/\/\S+$/i.test(trimmed) ? trimmed : null;
 }
 
 /**
@@ -391,22 +391,33 @@ function setCount(id, count) {
  * @param {Function} [onDone] - Called after either callback.
  */
 function fetchList(url, onSuccess, onError, onDone) {
-  $.getJSON(url)
-    .done((data) => {
-      if (data && data.error) {
-        onError(new Error(data.error));
-      } else if (!Array.isArray(data)) {
-        onError(new Error("Unexpected response."));
-      } else {
-        onSuccess(data);
-      }
-    })
-    .fail((jqXHR, textStatus, errorThrown) => {
-      onError(new Error(errorThrown || textStatus || "Request failed."));
-    })
-    .always(() => {
-      if (onDone) onDone();
-    });
+  const request = new XMLHttpRequest();
+  request.open("GET", url);
+  request.setRequestHeader("Accept", "application/json");
+
+  const finish = (callback, value) => {
+    callback(value);
+    if (onDone) onDone();
+  };
+
+  request.onload = () => {
+    let data = null;
+    try {
+      data = JSON.parse(request.responseText);
+    } catch (error) {
+      finish(onError, new Error(`Invalid response (HTTP ${request.status}).`));
+      return;
+    }
+    if (data && data.error) {
+      finish(onError, new Error(data.error));
+    } else if (!Array.isArray(data)) {
+      finish(onError, new Error("Unexpected response."));
+    } else {
+      finish(onSuccess, data);
+    }
+  };
+  request.onerror = () => finish(onError, new Error("Network error."));
+  request.send();
 }
 
 /**
