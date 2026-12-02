@@ -1,48 +1,70 @@
 /**
- * Creates a plain dropdown menu item.
+ * Creates a plain (non-link) item for the notifications list, e.g. loading or empty states.
  * @param {string} text - Text to display.
- * @param {string} [extraClass] - Optional extra CSS class.
- * @returns {HTMLLIElement} The menu item.
+ * @param {string} [className] - CSS class for the item.
+ * @returns {HTMLLIElement} The list item.
  */
-function createMenuItem(text, extraClass) {
+function createMenuItem(text, className = "notifications-empty") {
   const item = document.createElement("li");
-  item.className = extraClass ? `dropdown-item ${extraClass}` : "dropdown-item";
+  item.className = className;
   item.textContent = text;
   return item;
 }
 
 /**
- * Creates a dropdown menu item containing a link.
- * External links (those with an aria label) open in a new tab.
+ * Creates a Facebook-style notification row: round icon, title, and a muted meta line.
+ * The link opens in a new tab because notifications point to GitHub.
  * @param {string} href - Link destination.
- * @param {string} text - Link text.
- * @param {string} [ariaLabel] - Accessible label for external links.
- * @returns {HTMLLIElement} The menu item.
+ * @param {string} title - Notification title.
+ * @param {string} meta - Secondary line (repository, collapsed count).
+ * @returns {HTMLLIElement} The list item.
  */
-function createLinkItem(href, text, ariaLabel) {
+function createNotificationItem(href, title, meta) {
   const item = document.createElement("li");
-  item.classList.add("dropdown-item");
 
   const link = document.createElement("a");
+  link.className = "notification-item";
   link.href = href;
-  link.textContent = text;
-  if (ariaLabel) {
-    link.target = "_blank";
-    link.rel = "noopener noreferrer";
-    link.setAttribute("aria-label", ariaLabel);
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  link.setAttribute("aria-label", `Notification: ${title}`);
+
+  const icon = document.createElement("span");
+  icon.className = "notification-icon";
+  icon.setAttribute("aria-hidden", "true");
+  const iconGlyph = document.createElement("i");
+  iconGlyph.className = "fas fa-bell";
+  icon.appendChild(iconGlyph);
+
+  const body = document.createElement("span");
+  body.className = "notification-body";
+
+  const titleElement = document.createElement("span");
+  titleElement.className = "notification-title d-block";
+  titleElement.textContent = title;
+  body.appendChild(titleElement);
+
+  if (meta) {
+    const metaElement = document.createElement("span");
+    metaElement.className = "notification-meta d-block";
+    metaElement.textContent = meta;
+    body.appendChild(metaElement);
   }
 
+  link.append(icon, body);
   item.appendChild(link);
   return item;
 }
 
 /**
- * Replaces the dropdown content with an error item.
+ * Replaces the list content with an error item.
  * @param {string} message - Error message to display.
  */
 function showNotificationsError(message) {
   const notificationsMenu = document.getElementById("notificationsMenu");
-  notificationsMenu.replaceChildren(createMenuItem(message, "text-bg-danger"));
+  notificationsMenu.replaceChildren(
+    createMenuItem(message, "notifications-error text-bg-danger")
+  );
 }
 
 /**
@@ -122,7 +144,7 @@ function toSafeHref(url) {
 }
 
 /**
- * Renders notifications from the GStraccini API in the header dropdown.
+ * Renders notifications from the GStraccini API in the header dropdown list.
  * @param {Array<{title: string, url: string, repositoryOwner: string, repositoryName: string}>} notifications - Notifications to render.
  */
 function processNotifications(notifications) {
@@ -156,14 +178,12 @@ function processNotifications(notifications) {
       const repo = [notification.repositoryOwner, notification.repositoryName]
         .filter(Boolean)
         .join("/");
-      const baseLabel = repo ? `${title} - ${repo}` : title;
-      const label =
-        collapsed > 0 ? `${baseLabel} (+${collapsed} more)` : baseLabel;
+      const meta = [repo, collapsed > 0 ? `+${collapsed} more` : ""]
+        .filter(Boolean)
+        .join(" · ");
       const href = toSafeHref(notification.url);
 
-      notificationsMenu.appendChild(
-        createLinkItem(href, label, `Notification: ${title}`)
-      );
+      notificationsMenu.appendChild(createNotificationItem(href, title, meta));
     }
   );
   notificationCount.textContent =
