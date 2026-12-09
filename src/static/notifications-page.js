@@ -249,47 +249,67 @@ function notificationHref(notification) {
  */
 function unescapeMarkdown(text) {
   return text
-    .replace(/\\([\\`*_{}\[\]()#+\-.!<>|])/g, "$1")
+    .replace(/\\([\\`*_{}[\]()#+\-.!<>|])/g, "$1")
     .replace(/&lt;/g, "<")
     .replace(/&gt;/g, ">")
     .replace(/&amp;/g, "&");
 }
 
 /**
- * Appends one line of inline Markdown to a parent: `code`, **bold** and
- * [links](https://…). Everything is added as text nodes or built elements,
- * never as HTML, so a message can't inject markup.
+ * Inline Markdown tokens, tried left to right: an escaped character (kept as
+ * text), `code`, [text](url) and **bold**. Every alternative is linear: no
+ * two quantifiers can trade characters, so no input makes it backtrack.
+ */
+const INLINE_MARKDOWN =
+  /\\.|`([^`]+)`|\[((?:\\.|[^\]\\])+)\]\(([^\s)]+)\)|\*\*([^*]+)\*\*/g;
+
+/**
+ * Builds a link that opens GitHub in a new tab, or plain text when the URL
+ * isn't http(s).
+ * @param {string} text - Link text, still escaped.
+ * @param {string} url - Link destination, possibly with `&amp;`.
+ * @returns {HTMLElement|string} The link, or the text.
+ */
+function buildInlineLink(text, url) {
+  const href = safeHttpUrl(url.replace(/&amp;/g, "&"));
+  const label = unescapeMarkdown(text);
+  if (!href) {
+    return label;
+  }
+  const link = el("a", "", label);
+  link.href = href;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  return link;
+}
+
+/**
+ * Appends one line of inline Markdown to a parent. Everything is added as
+ * text nodes or built elements, never as HTML, so a message can't inject markup.
  * @param {HTMLElement} parent - Where to append.
  * @param {string} line - The line.
  */
 function appendInlineMarkdown(parent, line) {
-  const pattern =
-    /(`+)([\s\S]*?[^`])\1(?!`)|(?<!\\)\[((?:\\.|[^\]\\])+)\]\(([^\s)]+)\)|\*\*([^*]+)\*\*/g;
   let last = 0;
-  let match;
 
-  while ((match = pattern.exec(line)) !== null) {
+  for (const match of line.matchAll(INLINE_MARKDOWN)) {
+    const [token, code, linkText, linkUrl, bold] = match;
+    let node;
+    if (code !== undefined) {
+      node = el("code", "", code);
+    } else if (linkText !== undefined) {
+      node = buildInlineLink(linkText, linkUrl);
+    } else if (bold !== undefined) {
+      node = el("strong", "", unescapeMarkdown(bold));
+    } else {
+      continue; // An escaped character: left to unescapeMarkdown with the text around it.
+    }
+
     if (match.index > last) {
       parent.append(unescapeMarkdown(line.slice(last, match.index)));
     }
-    if (match[1]) {
-      parent.append(el("code", "", match[2].trim()));
-    } else if (match[3]) {
-      const href = safeHttpUrl(match[4]);
-      const text = unescapeMarkdown(match[3]);
-      if (href) {
-        const link = el("a", "", text);
-        link.href = href;
-        link.target = "_blank";
-        link.rel = "noopener noreferrer";
-        parent.append(link);
-      } else {
-        parent.append(text);
-      }
-    } else {
-      parent.append(el("strong", "", unescapeMarkdown(match[5])));
-    }
-    last = pattern.lastIndex;
+    parent.append(node);
+    last = match.index + token.length;
   }
 
   if (last < line.length) {
@@ -298,16 +318,33 @@ function appendInlineMarkdown(parent, line) {
 }
 
 /**
+ * Builds a fenced code block; a ```log block becomes a collapsible "Log excerpt".
+ * @param {string} language - The fence's info string.
+ * @param {string[]} code - The block's lines.
+ * @returns {HTMLElement} The block.
+ */
+function buildCodeBlock(language, code) {
+  const pre = el("pre", "inbox-code");
+  pre.append(el("code", "", code.join("\n")));
+  if (language !== "log") {
+    return pre;
+  }
+  const details = el("details", "inbox-log");
+  details.append(el("summary", "", "Log excerpt"), pre);
+  return details;
+}
+
+/**
  * Renders the small Markdown subset the service writes in notification
  * messages: paragraphs (single line breaks kept), inline code, bold, links,
- * and fenced code blocks. A ```log block becomes a collapsible "Log excerpt".
+ * and fenced code blocks.
  * @param {string} markdown - The message.
  * @returns {HTMLElement} The rendered message.
  */
 function renderMessage(markdown) {
   const container = el("div", "inbox-item-text inbox-markdown");
-  const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
   let paragraph = [];
+  let fence = null;
 
   const flush = () => {
     if (paragraph.length === 0) return;
@@ -320,35 +357,34 @@ function renderMessage(markdown) {
     paragraph = [];
   };
 
-  for (let i = 0; i < lines.length; i++) {
-    const fence = /^(`{3,})\s*([\w-]*)\s*$/.exec(lines[i]);
-    if (!fence) {
-      if (lines[i].trim() === "") {
-        flush();
+  for (const line of markdown.replace(/\r\n?/g, "\n").split("\n")) {
+    const trimmed = line.trim();
+
+    if (fence) {
+      // A run of backticks at least as long as the opening one closes the block.
+      if (/^`+$/.test(trimmed) && trimmed.length >= fence.length) {
+        container.append(buildCodeBlock(fence.language, fence.code));
+        fence = null;
       } else {
-        paragraph.push(lines[i]);
+        fence.code.push(line);
       }
       continue;
     }
 
-    flush();
-    const closing = new RegExp(`^\`{${fence[1].length},}\\s*$`);
-    const code = [];
-    i++;
-    while (i < lines.length && !closing.test(lines[i])) {
-      code.push(lines[i]);
-      i++;
-    }
-
-    const pre = el("pre", "inbox-code");
-    pre.append(el("code", "", code.join("\n")));
-    if (fence[2] === "log") {
-      const details = el("details", "inbox-log");
-      details.append(el("summary", "", "Log excerpt"), pre);
-      container.append(details);
+    const opening = /^(`{3,})([\w-]*)$/.exec(trimmed);
+    if (opening) {
+      flush();
+      const [, ticks, language] = opening;
+      fence = { length: ticks.length, language, code: [] };
+    } else if (trimmed === "") {
+      flush();
     } else {
-      container.append(pre);
+      paragraph.push(line);
     }
+  }
+
+  if (fence) {
+    container.append(buildCodeBlock(fence.language, fence.code));
   }
   flush();
 
