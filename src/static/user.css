@@ -568,6 +568,52 @@ footer nav ul li a:hover {
   word-break: break-word;
 }
 
+.inbox-markdown p {
+  margin-bottom: 0.4rem;
+}
+
+.inbox-markdown code {
+  font-size: 0.85em;
+  word-break: break-word;
+}
+
+.inbox-markdown a,
+.inbox-title-link {
+  position: relative;
+  z-index: 1;
+}
+
+.inbox-title-link {
+  color: inherit;
+  text-decoration: none;
+}
+
+.inbox-title-link:hover,
+.inbox-title-link:focus-visible {
+  text-decoration: underline;
+}
+
+.inbox-log {
+  margin-bottom: 0.4rem;
+}
+
+.inbox-log summary {
+  cursor: pointer;
+  font-size: 0.85rem;
+  color: var(--bs-secondary-color);
+}
+
+.inbox-code {
+  max-height: 20rem;
+  margin: 0.35rem 0 0;
+  padding: 0.6rem 0.75rem;
+  overflow: auto;
+  font-size: 0.8rem;
+  white-space: pre;
+  background-color: var(--bs-tertiary-bg);
+  border-radius: 6px;
+}
+
 .inbox-item-meta {
   display: flex;
   flex-wrap: wrap;

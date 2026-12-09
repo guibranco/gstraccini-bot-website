@@ -12,28 +12,47 @@ function createMenuItem(text, className = "notifications-empty") {
 }
 
 /**
+ * Font Awesome icon per notification type; others use the bell.
+ */
+const NOTIFICATION_ICONS = new Map([
+  ["pull_request_ready_to_merge", "fa-code-merge"],
+  ["dependency_problem", "fa-box-open"],
+  ["integration_error", "fa-key"],
+]);
+
+/**
+ * Where a notification without its own link leads, by type.
+ */
+const NOTIFICATION_FALLBACK_URLS = new Map([
+  ["integration_error", "/integrations.php"],
+]);
+
+/**
  * Creates a Facebook-style notification row: round icon, title, and a muted meta line.
- * The link opens in a new tab because notifications point to GitHub.
+ * Links to GitHub open in a new tab; links within the site (e.g. Integrations) don't.
  * @param {string} href - Link destination.
  * @param {string} title - Notification title.
  * @param {string} meta - Secondary line (repository, collapsed count).
+ * @param {string} [type] - Notification type, for its icon.
  * @returns {HTMLLIElement} The list item.
  */
-function createNotificationItem(href, title, meta) {
+function createNotificationItem(href, title, meta, type) {
   const item = document.createElement("li");
 
   const link = document.createElement("a");
   link.className = "notification-item";
   link.href = href;
-  link.target = "_blank";
-  link.rel = "noopener noreferrer";
+  if (!href.startsWith("/")) {
+    link.target = "_blank";
+    link.rel = "noopener noreferrer";
+  }
   link.setAttribute("aria-label", `Notification: ${title}`);
 
   const icon = document.createElement("span");
   icon.className = "notification-icon";
   icon.setAttribute("aria-hidden", "true");
   const iconGlyph = document.createElement("i");
-  iconGlyph.className = "fas fa-bell";
+  iconGlyph.className = `fas ${NOTIFICATION_ICONS.get(type) || "fa-bell"}`;
   icon.appendChild(iconGlyph);
 
   const body = document.createElement("span");
@@ -181,9 +200,15 @@ function processNotifications(notifications) {
       const meta = [repo, collapsed > 0 ? `+${collapsed} more` : ""]
         .filter(Boolean)
         .join(" · ");
-      const href = toSafeHref(notification.url);
+      const ownHref = toSafeHref(notification.url);
+      const href =
+        ownHref === "#"
+          ? NOTIFICATION_FALLBACK_URLS.get(notification.type) || "#"
+          : ownHref;
 
-      notificationsMenu.appendChild(createNotificationItem(href, title, meta));
+      notificationsMenu.appendChild(
+        createNotificationItem(href, title, meta, notification.type)
+      );
     }
   );
   notificationCount.textContent =

@@ -13,6 +13,21 @@ const NOTIFICATION_TYPES = new Map([
     "pull_request_ready_to_merge",
     { label: "Ready to merge", icon: "fa-code-merge", tone: "success" },
   ],
+  [
+    "dependency_problem",
+    { label: "Dependency problem", icon: "fa-box-open", tone: "warning" },
+  ],
+  [
+    "integration_error",
+    { label: "Integration error", icon: "fa-key", tone: "danger" },
+  ],
+]);
+
+/**
+ * Where a notification without its own link leads, by type.
+ */
+const NOTIFICATION_FALLBACK_URLS = new Map([
+  ["integration_error", "/integrations.php"],
 ]);
 
 const CONFIRMATION_KINDS = new Map([
@@ -201,6 +216,182 @@ function buildMeta(item, extra = []) {
 }
 
 /**
+ * The `owner/name` of a notification's repository, or "" for a notification
+ * about no repository (e.g. an integration error).
+ * @param {object} notification - Notification from the API.
+ * @returns {string} The repository, or "".
+ */
+function repositoryOf(notification) {
+  return notification.repositoryOwner && notification.repositoryName
+    ? `${notification.repositoryOwner}/${notification.repositoryName}`
+    : "";
+}
+
+/**
+ * The link of a notification: its own http(s) URL, else the page its type
+ * leads to (e.g. Integrations for an integration error), else none.
+ * @param {object} notification - Notification from the API.
+ * @returns {string|null} The link, or null.
+ */
+function notificationHref(notification) {
+  return (
+    safeHttpUrl(notification.url) ||
+    NOTIFICATION_FALLBACK_URLS.get(notification.type) ||
+    null
+  );
+}
+
+/**
+ * Undoes the Markdown escapes the service writes in plain text (`\[`, `\*`, …)
+ * and the `&lt;`/`&gt;`/`&amp;` entities, so they show as the characters they stand for.
+ * @param {string} text - Escaped text.
+ * @returns {string} Plain text.
+ */
+function unescapeMarkdown(text) {
+  return text
+    .replace(/\\([\\`*_{}[\]()#+\-.!<>|])/g, "$1")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+}
+
+/**
+ * Inline Markdown tokens, tried left to right: an escaped character (kept as
+ * text), `code`, [text](url) and **bold**. Every alternative is linear: no
+ * two quantifiers can trade characters, so no input makes it backtrack.
+ */
+const INLINE_MARKDOWN =
+  /\\.|`([^`]+)`|\[((?:\\.|[^\]\\])+)\]\(([^\s)]+)\)|\*\*([^*]+)\*\*/g;
+
+/**
+ * Builds a link that opens GitHub in a new tab, or plain text when the URL
+ * isn't http(s).
+ * @param {string} text - Link text, still escaped.
+ * @param {string} url - Link destination, possibly with `&amp;`.
+ * @returns {HTMLElement|string} The link, or the text.
+ */
+function buildInlineLink(text, url) {
+  const href = safeHttpUrl(url.replace(/&amp;/g, "&"));
+  const label = unescapeMarkdown(text);
+  if (!href) {
+    return label;
+  }
+  const link = el("a", "", label);
+  link.href = href;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  return link;
+}
+
+/**
+ * Appends one line of inline Markdown to a parent. Everything is added as
+ * text nodes or built elements, never as HTML, so a message can't inject markup.
+ * @param {HTMLElement} parent - Where to append.
+ * @param {string} line - The line.
+ */
+function appendInlineMarkdown(parent, line) {
+  let last = 0;
+
+  for (const match of line.matchAll(INLINE_MARKDOWN)) {
+    const [token, code, linkText, linkUrl, bold] = match;
+    let node;
+    if (code !== undefined) {
+      node = el("code", "", code);
+    } else if (linkText !== undefined) {
+      node = buildInlineLink(linkText, linkUrl);
+    } else if (bold !== undefined) {
+      node = el("strong", "", unescapeMarkdown(bold));
+    } else {
+      continue; // An escaped character: left to unescapeMarkdown with the text around it.
+    }
+
+    if (match.index > last) {
+      parent.append(unescapeMarkdown(line.slice(last, match.index)));
+    }
+    parent.append(node);
+    last = match.index + token.length;
+  }
+
+  if (last < line.length) {
+    parent.append(unescapeMarkdown(line.slice(last)));
+  }
+}
+
+/**
+ * Builds a fenced code block; a ```log block becomes a collapsible "Log excerpt".
+ * @param {string} language - The fence's info string.
+ * @param {string[]} code - The block's lines.
+ * @returns {HTMLElement} The block.
+ */
+function buildCodeBlock(language, code) {
+  const pre = el("pre", "inbox-code");
+  pre.append(el("code", "", code.join("\n")));
+  if (language !== "log") {
+    return pre;
+  }
+  const details = el("details", "inbox-log");
+  details.append(el("summary", "", "Log excerpt"), pre);
+  return details;
+}
+
+/**
+ * Renders the small Markdown subset the service writes in notification
+ * messages: paragraphs (single line breaks kept), inline code, bold, links,
+ * and fenced code blocks.
+ * @param {string} markdown - The message.
+ * @returns {HTMLElement} The rendered message.
+ */
+function renderMessage(markdown) {
+  const container = el("div", "inbox-item-text inbox-markdown");
+  let paragraph = [];
+  let fence = null;
+
+  const flush = () => {
+    if (paragraph.length === 0) return;
+    const p = el("p");
+    paragraph.forEach((line, index) => {
+      if (index > 0) p.append(el("br"));
+      appendInlineMarkdown(p, line);
+    });
+    container.append(p);
+    paragraph = [];
+  };
+
+  for (const line of markdown.replace(/\r\n?/g, "\n").split("\n")) {
+    const trimmed = line.trim();
+
+    if (fence) {
+      // A run of backticks at least as long as the opening one closes the block.
+      if (/^`+$/.test(trimmed) && trimmed.length >= fence.length) {
+        container.append(buildCodeBlock(fence.language, fence.code));
+        fence = null;
+      } else {
+        fence.code.push(line);
+      }
+      continue;
+    }
+
+    const opening = /^(`{3,})([\w-]*)$/.exec(trimmed);
+    if (opening) {
+      flush();
+      const [, ticks, language] = opening;
+      fence = { length: ticks.length, language, code: [] };
+    } else if (trimmed === "") {
+      flush();
+    } else {
+      paragraph.push(line);
+    }
+  }
+
+  if (fence) {
+    container.append(buildCodeBlock(fence.language, fence.code));
+  }
+  flush();
+
+  return container;
+}
+
+/**
  * Wraps item content in a link to GitHub when the item has a URL.
  * @param {HTMLElement[]} children - Item content.
  * @param {string|null} href - Link target.
@@ -214,14 +405,21 @@ function buildRow(children, href, ariaLabel) {
     : el("div", "inbox-item");
   if (href) {
     container.href = href;
-    container.target = "_blank";
-    container.rel = "noopener noreferrer";
+    if (!href.startsWith("/")) {
+      container.target = "_blank";
+      container.rel = "noopener noreferrer";
+    }
     container.setAttribute("aria-label", ariaLabel);
   }
   container.append(...children);
   if (href) {
     container.append(
-      iconEl("fa-arrow-up-right-from-square", "inbox-item-external")
+      iconEl(
+        href.startsWith("/")
+          ? "fa-arrow-right"
+          : "fa-arrow-up-right-from-square",
+        "inbox-item-external"
+      )
     );
   }
   li.append(container);
@@ -262,16 +460,33 @@ function buildNotificationRow(notification) {
     )
   );
   body.append(heading);
-  if (typeof notification.message === "string" && notification.message) {
-    body.append(el("div", "inbox-item-text", notification.message));
+  const message =
+    typeof notification.message === "string" && notification.message
+      ? renderMessage(notification.message)
+      : null;
+  if (message) {
+    body.append(message);
   }
   body.append(buildMeta(notification));
 
-  return buildRow(
-    [buildAvatar(info), body],
-    safeHttpUrl(notification.url),
-    `Open notification on GitHub: ${title}`
-  );
+  const href = notificationHref(notification);
+  const ariaLabel = href?.startsWith("/")
+    ? `Open notification: ${title}`
+    : `Open notification on GitHub: ${title}`;
+
+  // A message with its own links or a collapsible log can't sit inside a link:
+  // the row stays a plain block and only its title links to GitHub.
+  if (href && message && message.querySelector("a, details")) {
+    const titleLink = el("a", "inbox-item-title inbox-title-link", title);
+    titleLink.href = href;
+    titleLink.target = "_blank";
+    titleLink.rel = "noopener noreferrer";
+    titleLink.setAttribute("aria-label", ariaLabel);
+    heading.querySelector(".inbox-item-title").replaceWith(titleLink);
+    return buildRow([buildAvatar(info), body], null, ariaLabel);
+  }
+
+  return buildRow([buildAvatar(info), body], href, ariaLabel);
 }
 
 /**
@@ -491,7 +706,7 @@ function renderNotifications() {
   }
 
   const visible = all.filter((n) => {
-    const fullRepo = `${n.repositoryOwner}/${n.repositoryName}`;
+    const fullRepo = repositoryOf(n);
     if (type && n.type !== type) return false;
     if (repo && fullRepo !== repo) return false;
     if (!query) return true;
@@ -517,11 +732,7 @@ function updateFilters() {
     .map((t) => ({ value: t, label: describeNotificationType(t).label }))
     .sort((a, b) => a.label.localeCompare(b.label));
   const repos = [
-    ...new Set(
-      inboxState.notifications.map(
-        (n) => `${n.repositoryOwner}/${n.repositoryName}`
-      )
-    ),
+    ...new Set(inboxState.notifications.map(repositoryOf).filter(Boolean)),
   ]
     .sort((a, b) => a.localeCompare(b))
     .map((r) => ({ value: r, label: r }));
