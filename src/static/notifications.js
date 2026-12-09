@@ -12,14 +12,23 @@ function createMenuItem(text, className = "notifications-empty") {
 }
 
 /**
+ * Font Awesome icon per notification type; others use the bell.
+ */
+const NOTIFICATION_ICONS = new Map([
+  ["pull_request_ready_to_merge", "fa-code-merge"],
+  ["dependency_problem", "fa-box-open"],
+]);
+
+/**
  * Creates a Facebook-style notification row: round icon, title, and a muted meta line.
  * The link opens in a new tab because notifications point to GitHub.
  * @param {string} href - Link destination.
  * @param {string} title - Notification title.
  * @param {string} meta - Secondary line (repository, collapsed count).
+ * @param {string} [type] - Notification type, for its icon.
  * @returns {HTMLLIElement} The list item.
  */
-function createNotificationItem(href, title, meta) {
+function createNotificationItem(href, title, meta, type) {
   const item = document.createElement("li");
 
   const link = document.createElement("a");
@@ -33,7 +42,7 @@ function createNotificationItem(href, title, meta) {
   icon.className = "notification-icon";
   icon.setAttribute("aria-hidden", "true");
   const iconGlyph = document.createElement("i");
-  iconGlyph.className = "fas fa-bell";
+  iconGlyph.className = `fas ${NOTIFICATION_ICONS.get(type) || "fa-bell"}`;
   icon.appendChild(iconGlyph);
 
   const body = document.createElement("span");
@@ -183,7 +192,9 @@ function processNotifications(notifications) {
         .join(" · ");
       const href = toSafeHref(notification.url);
 
-      notificationsMenu.appendChild(createNotificationItem(href, title, meta));
+      notificationsMenu.appendChild(
+        createNotificationItem(href, title, meta, notification.type)
+      );
     }
   );
   notificationCount.textContent =

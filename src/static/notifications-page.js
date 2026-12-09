@@ -13,6 +13,10 @@ const NOTIFICATION_TYPES = new Map([
     "pull_request_ready_to_merge",
     { label: "Ready to merge", icon: "fa-code-merge", tone: "success" },
   ],
+  [
+    "dependency_problem",
+    { label: "Dependency problem", icon: "fa-box-open", tone: "warning" },
+  ],
 ]);
 
 const CONFIRMATION_KINDS = new Map([
@@ -201,6 +205,120 @@ function buildMeta(item, extra = []) {
 }
 
 /**
+ * Undoes the Markdown escapes the service writes in plain text (`\[`, `\*`, …)
+ * and the `&lt;`/`&gt;`/`&amp;` entities, so they show as the characters they stand for.
+ * @param {string} text - Escaped text.
+ * @returns {string} Plain text.
+ */
+function unescapeMarkdown(text) {
+  return text
+    .replace(/\\([\\`*_{}\[\]()#+\-.!<>|])/g, "$1")
+    .replace(/&lt;/g, "<")
+    .replace(/&gt;/g, ">")
+    .replace(/&amp;/g, "&");
+}
+
+/**
+ * Appends one line of inline Markdown to a parent: `code`, **bold** and
+ * [links](https://…). Everything is added as text nodes or built elements,
+ * never as HTML, so a message can't inject markup.
+ * @param {HTMLElement} parent - Where to append.
+ * @param {string} line - The line.
+ */
+function appendInlineMarkdown(parent, line) {
+  const pattern =
+    /(`+)([\s\S]*?[^`])\1(?!`)|(?<!\\)\[((?:\\.|[^\]\\])+)\]\(([^\s)]+)\)|\*\*([^*]+)\*\*/g;
+  let last = 0;
+  let match;
+
+  while ((match = pattern.exec(line)) !== null) {
+    if (match.index > last) {
+      parent.append(unescapeMarkdown(line.slice(last, match.index)));
+    }
+    if (match[1]) {
+      parent.append(el("code", "", match[2].trim()));
+    } else if (match[3]) {
+      const href = safeHttpUrl(match[4]);
+      const text = unescapeMarkdown(match[3]);
+      if (href) {
+        const link = el("a", "", text);
+        link.href = href;
+        link.target = "_blank";
+        link.rel = "noopener noreferrer";
+        parent.append(link);
+      } else {
+        parent.append(text);
+      }
+    } else {
+      parent.append(el("strong", "", unescapeMarkdown(match[5])));
+    }
+    last = pattern.lastIndex;
+  }
+
+  if (last < line.length) {
+    parent.append(unescapeMarkdown(line.slice(last)));
+  }
+}
+
+/**
+ * Renders the small Markdown subset the service writes in notification
+ * messages: paragraphs (single line breaks kept), inline code, bold, links,
+ * and fenced code blocks. A ```log block becomes a collapsible "Log excerpt".
+ * @param {string} markdown - The message.
+ * @returns {HTMLElement} The rendered message.
+ */
+function renderMessage(markdown) {
+  const container = el("div", "inbox-item-text inbox-markdown");
+  const lines = markdown.replace(/\r\n?/g, "\n").split("\n");
+  let paragraph = [];
+
+  const flush = () => {
+    if (paragraph.length === 0) return;
+    const p = el("p");
+    paragraph.forEach((line, index) => {
+      if (index > 0) p.append(el("br"));
+      appendInlineMarkdown(p, line);
+    });
+    container.append(p);
+    paragraph = [];
+  };
+
+  for (let i = 0; i < lines.length; i++) {
+    const fence = /^(`{3,})\s*([\w-]*)\s*$/.exec(lines[i]);
+    if (!fence) {
+      if (lines[i].trim() === "") {
+        flush();
+      } else {
+        paragraph.push(lines[i]);
+      }
+      continue;
+    }
+
+    flush();
+    const closing = new RegExp(`^\`{${fence[1].length},}\\s*$`);
+    const code = [];
+    i++;
+    while (i < lines.length && !closing.test(lines[i])) {
+      code.push(lines[i]);
+      i++;
+    }
+
+    const pre = el("pre", "inbox-code");
+    pre.append(el("code", "", code.join("\n")));
+    if (fence[2] === "log") {
+      const details = el("details", "inbox-log");
+      details.append(el("summary", "", "Log excerpt"), pre);
+      container.append(details);
+    } else {
+      container.append(pre);
+    }
+  }
+  flush();
+
+  return container;
+}
+
+/**
  * Wraps item content in a link to GitHub when the item has a URL.
  * @param {HTMLElement[]} children - Item content.
  * @param {string|null} href - Link target.
@@ -262,16 +380,31 @@ function buildNotificationRow(notification) {
     )
   );
   body.append(heading);
-  if (typeof notification.message === "string" && notification.message) {
-    body.append(el("div", "inbox-item-text", notification.message));
+  const message =
+    typeof notification.message === "string" && notification.message
+      ? renderMessage(notification.message)
+      : null;
+  if (message) {
+    body.append(message);
   }
   body.append(buildMeta(notification));
 
-  return buildRow(
-    [buildAvatar(info), body],
-    safeHttpUrl(notification.url),
-    `Open notification on GitHub: ${title}`
-  );
+  const href = safeHttpUrl(notification.url);
+  const ariaLabel = `Open notification on GitHub: ${title}`;
+
+  // A message with its own links or a collapsible log can't sit inside a link:
+  // the row stays a plain block and only its title links to GitHub.
+  if (href && message && message.querySelector("a, details")) {
+    const titleLink = el("a", "inbox-item-title inbox-title-link", title);
+    titleLink.href = href;
+    titleLink.target = "_blank";
+    titleLink.rel = "noopener noreferrer";
+    titleLink.setAttribute("aria-label", ariaLabel);
+    heading.querySelector(".inbox-item-title").replaceWith(titleLink);
+    return buildRow([buildAvatar(info), body], null, ariaLabel);
+  }
+
+  return buildRow([buildAvatar(info), body], href, ariaLabel);
 }
 
 /**
