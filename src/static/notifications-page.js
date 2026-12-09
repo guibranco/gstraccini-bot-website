@@ -415,7 +415,9 @@ function buildRow(children, href, ariaLabel) {
   if (href) {
     container.append(
       iconEl(
-        href.startsWith("/") ? "fa-arrow-right" : "fa-arrow-up-right-from-square",
+        href.startsWith("/")
+          ? "fa-arrow-right"
+          : "fa-arrow-up-right-from-square",
         "inbox-item-external"
       )
     );
