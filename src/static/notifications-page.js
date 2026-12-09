@@ -17,6 +17,17 @@ const NOTIFICATION_TYPES = new Map([
     "dependency_problem",
     { label: "Dependency problem", icon: "fa-box-open", tone: "warning" },
   ],
+  [
+    "integration_error",
+    { label: "Integration error", icon: "fa-key", tone: "danger" },
+  ],
+]);
+
+/**
+ * Where a notification without its own link leads, by type.
+ */
+const NOTIFICATION_FALLBACK_URLS = new Map([
+  ["integration_error", "/integrations.php"],
 ]);
 
 const CONFIRMATION_KINDS = new Map([
@@ -205,6 +216,32 @@ function buildMeta(item, extra = []) {
 }
 
 /**
+ * The `owner/name` of a notification's repository, or "" for a notification
+ * about no repository (e.g. an integration error).
+ * @param {object} notification - Notification from the API.
+ * @returns {string} The repository, or "".
+ */
+function repositoryOf(notification) {
+  return notification.repositoryOwner && notification.repositoryName
+    ? `${notification.repositoryOwner}/${notification.repositoryName}`
+    : "";
+}
+
+/**
+ * The link of a notification: its own http(s) URL, else the page its type
+ * leads to (e.g. Integrations for an integration error), else none.
+ * @param {object} notification - Notification from the API.
+ * @returns {string|null} The link, or null.
+ */
+function notificationHref(notification) {
+  return (
+    safeHttpUrl(notification.url) ||
+    NOTIFICATION_FALLBACK_URLS.get(notification.type) ||
+    null
+  );
+}
+
+/**
  * Undoes the Markdown escapes the service writes in plain text (`\[`, `\*`, …)
  * and the `&lt;`/`&gt;`/`&amp;` entities, so they show as the characters they stand for.
  * @param {string} text - Escaped text.
@@ -332,14 +369,19 @@ function buildRow(children, href, ariaLabel) {
     : el("div", "inbox-item");
   if (href) {
     container.href = href;
-    container.target = "_blank";
-    container.rel = "noopener noreferrer";
+    if (!href.startsWith("/")) {
+      container.target = "_blank";
+      container.rel = "noopener noreferrer";
+    }
     container.setAttribute("aria-label", ariaLabel);
   }
   container.append(...children);
   if (href) {
     container.append(
-      iconEl("fa-arrow-up-right-from-square", "inbox-item-external")
+      iconEl(
+        href.startsWith("/") ? "fa-arrow-right" : "fa-arrow-up-right-from-square",
+        "inbox-item-external"
+      )
     );
   }
   li.append(container);
@@ -389,8 +431,10 @@ function buildNotificationRow(notification) {
   }
   body.append(buildMeta(notification));
 
-  const href = safeHttpUrl(notification.url);
-  const ariaLabel = `Open notification on GitHub: ${title}`;
+  const href = notificationHref(notification);
+  const ariaLabel = href?.startsWith("/")
+    ? `Open notification: ${title}`
+    : `Open notification on GitHub: ${title}`;
 
   // A message with its own links or a collapsible log can't sit inside a link:
   // the row stays a plain block and only its title links to GitHub.
@@ -624,7 +668,7 @@ function renderNotifications() {
   }
 
   const visible = all.filter((n) => {
-    const fullRepo = `${n.repositoryOwner}/${n.repositoryName}`;
+    const fullRepo = repositoryOf(n);
     if (type && n.type !== type) return false;
     if (repo && fullRepo !== repo) return false;
     if (!query) return true;
@@ -650,11 +694,7 @@ function updateFilters() {
     .map((t) => ({ value: t, label: describeNotificationType(t).label }))
     .sort((a, b) => a.label.localeCompare(b.label));
   const repos = [
-    ...new Set(
-      inboxState.notifications.map(
-        (n) => `${n.repositoryOwner}/${n.repositoryName}`
-      )
-    ),
+    ...new Set(inboxState.notifications.map(repositoryOf).filter(Boolean)),
   ]
     .sort((a, b) => a.localeCompare(b))
     .map((r) => ({ value: r, label: r }));
