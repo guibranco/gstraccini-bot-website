@@ -367,7 +367,10 @@ $title = "Settings";
                                         Pull requests from these senders will be automatically reviewed and merged
                                         if all checks pass, on the repositories of your installations. Use the
                                         GitHub login; GitHub Apps end with <code>[bot]</code> (e.g.
-                                        <code>renovate[bot]</code>). Changes here are saved immediately.
+                                        <code>renovate[bot]</code>). The bot remembers the account itself, so a
+                                        renamed login stays trusted and nobody else can take its place. Your own
+                                        pull requests are already handled by the bot. Changes here are saved
+                                        immediately.
                                     </p>
                                     <div id="trusted_senders_status" class="small mb-3" role="status" aria-live="polite"></div>
 
@@ -549,6 +552,7 @@ $title = "Settings";
             const newTrustedSender = document.getElementById('new_trusted_sender');
             const addTrustedSender = document.getElementById('add_trusted_sender');
             const githubLoginPattern = /^(?=.{1,39}(?:\[bot\])?$)[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9]))*(?:\[bot\])?$/;
+            const currentUserLogin = <?php echo json_encode((string) ($user['login'] ?? ''), JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT); ?>;
 
             function showTrustedSendersStatus(message, isError) {
                 trustedSendersStatus.textContent = message;
@@ -603,6 +607,10 @@ $title = "Settings";
                 const login = normalizedTrustedSender();
                 if (!githubLoginPattern.test(login)) {
                     showTrustedSendersStatus('Enter a valid GitHub login.', true);
+                    return;
+                }
+                if (currentUserLogin !== '' && login.toLowerCase() === currentUserLogin.toLowerCase()) {
+                    showTrustedSendersStatus('You can\'t add yourself: the bot already handles your own pull requests.', true);
                     return;
                 }
                 addTrustedSender.disabled = true;
