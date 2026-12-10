@@ -281,8 +281,9 @@ function populateRepositoriesGroupedByOrganization(repositories) {
 
         // ── Build index of existing organization cards ─────────────────────
         const existingCards = new Map();
-    removeUnmanagedChildren(groupedContainer, "organization");
-        groupedContainer.querySelectorAll('[data-organization]').forEach(el => {
+        removeUnmanagedChildren(groupedContainer, "organization");
+        // Direct children only: repository rows also carry data-organization.
+        groupedContainer.querySelectorAll(':scope > [data-organization]').forEach(el => {
             existingCards.set(el.dataset.organization, el);
         });
 
@@ -393,23 +394,19 @@ function filterRepositories() {
 
         updateURLParameters(language, visibility, isFork, hasForks, hasIssues);
 
-        console.log('DEBUG filterRepositories CALLED', Date.now(), JSON.stringify({ language, visibility, isFork, hasForks, hasIssues }));
         let counter = 0;
-        const groupsFound = document.querySelectorAll('#groupedRepositories [data-organization]');
-        console.log('DEBUG groupsFound', groupsFound.length);
-        groupsFound.forEach(group => {
+        // Direct children only: repository rows also carry data-organization,
+        // and treating a row as a group would hide it (it has no nested rows).
+        document.querySelectorAll('#groupedRepositories > [data-organization]').forEach(group => {
             let visibleInGroup = 0;
-            const rowsFound = group.querySelectorAll('.repository-row');
-            console.log('DEBUG rowsFound for group', group.dataset.organization, rowsFound.length);
 
-            rowsFound.forEach(row => {
+            group.querySelectorAll('.repository-row').forEach(row => {
                 const matches =
                     (!language     || row.dataset.language     === language)     &&
                     (!visibility   || row.dataset.visibility   === visibility)   &&
                     (!isFork       || row.dataset.fork         === 'true')       &&
                     (!hasForks     || row.dataset.hasForks     === 'true')       &&
                     (!hasIssues    || row.dataset.hasIssues    === 'true');
-                console.log('DEBUG row matches?', matches, row.dataset.repoUrl);
 
                 row.style.display = matches ? '' : 'none';
                 if (matches) {
