@@ -64,6 +64,54 @@ if ($repositorySettingsResult['httpCode'] === 200 && is_array($repositorySetting
 
 $featureSettingsUnavailable = $accountSettingsResult['httpCode'] !== 200 || $repositorySettingsResult['httpCode'] !== 200;
 
+// Trusted pull request senders, added and removed one at a time through /api/v1/trusted-senders.
+$trustedSenders = [];
+$trustedSendersResult = sendJsonToUpstream(appendUserIdParam($gstracciniApiUrl."v1/trusted-senders/", getCurrentUserId()), 'GET', null, $apiKeyHeader);
+$trustedSendersUnavailable = $trustedSendersResult['httpCode'] !== 200 || !is_array($trustedSendersResult['decoded']);
+if ($trustedSendersUnavailable === false) {
+    $trustedSenders = $trustedSendersResult['decoded'];
+}
+
+/**
+ * Renders a trusted sender row of the settings page.
+ *
+ * @param array $sender The sender: login, avatarUrl, addedAt, builtIn.
+ * @return string The HTML of the row.
+ */
+function renderTrustedSenderRow(array $sender): string
+{
+    $login = (string) ($sender['login'] ?? '');
+    $escapedLogin = htmlspecialchars($login, ENT_QUOTES, 'UTF-8');
+    $avatarUrl = htmlspecialchars((string) ($sender['avatarUrl'] ?? ''), ENT_QUOTES, 'UTF-8');
+    $isBot = str_ends_with($login, '[bot]');
+    $builtIn = !empty($sender['builtIn']);
+
+    $details = '@' . $escapedLogin;
+    $addedAt = $builtIn ? false : strtotime((string) ($sender['addedAt'] ?? ''));
+    if ($builtIn) {
+        $details .= ' <span class="mx-1">&bull;</span> Trusted by default';
+    }
+    if ($addedAt !== false) {
+        $details .= ' <span class="mx-1">&bull;</span> Added ' . date('M j, Y', $addedAt);
+    }
+
+    $html = '<li class="list-group-item d-flex align-items-center justify-content-between js-trusted-sender" data-login="' . $escapedLogin . '">';
+    $html .= '<div class="d-flex align-items-center gap-2">';
+    $html .= '<img src="' . $avatarUrl . '" alt="" width="32" height="32" class="rounded-circle" loading="lazy">';
+    $html .= '<div><div class="fw-semibold">' . $escapedLogin;
+    if ($isBot) {
+        $html .= ' <i class="fas fa-robot text-muted" title="GitHub App"></i>';
+    }
+    $html .= '</div><div class="small text-muted">' . $details . '</div></div></div>';
+    $action = '<button type="button" class="btn btn-sm btn-outline-danger js-remove-trusted-sender" aria-label="Remove ' . $escapedLogin . '"><i class="fas fa-trash"></i></button>';
+    if ($builtIn) {
+        $action = '<span class="badge bg-secondary">Default</span>';
+    }
+    $html .= $action . '</li>';
+
+    return $html;
+}
+
 $title = "Settings";
 ?>
 
@@ -310,6 +358,40 @@ $title = "Settings";
                                 </div>
                             </div>
 
+                            <div class="card mt-4" id="trusted-senders-settings">
+                                <div class="card-header">
+                                    <h3 class="h5 mb-0"><i class="fas fa-user-shield"></i> Trusted Pull Request Senders</h3>
+                                </div>
+                                <div class="card-body">
+                                    <p class="text-muted mb-3">
+                                        Pull requests from these senders will be automatically reviewed and merged
+                                        if all checks pass, on the repositories of your installations. Use the
+                                        GitHub login; GitHub Apps end with <code>[bot]</code> (e.g.
+                                        <code>renovate[bot]</code>). Changes here are saved immediately.
+                                    </p>
+                                    <div id="trusted_senders_status" class="small mb-3" role="status" aria-live="polite"></div>
+
+                                    <?php if ($trustedSendersUnavailable): ?>
+                                        <div class="alert alert-warning mb-0">Unable to load the trusted senders right now.</div>
+                                    <?php else: ?>
+                                        <label for="new_trusted_sender" class="form-label">Add New Trusted Sender</label>
+                                        <div class="input-group mb-3">
+                                            <span class="input-group-text">@</span>
+                                            <input type="text" class="form-control" id="new_trusted_sender"
+                                                placeholder="Enter GitHub username" maxlength="45" autocomplete="off">
+                                            <button type="button" class="btn btn-primary" id="add_trusted_sender" disabled>
+                                                <i class="fas fa-plus"></i> Add
+                                            </button>
+                                        </div>
+                                        <ul class="list-group" id="trusted_senders_list">
+                                            <?php foreach ($trustedSenders as $sender): ?>
+                                                <?php echo is_array($sender) ? renderTrustedSenderRow($sender) : ''; ?>
+                                            <?php endforeach; ?>
+                                        </ul>
+                                    <?php endif; ?>
+                                </div>
+                            </div>
+
                             <div class="card mt-4" id="version-bump-settings">
                                 <div class="card-header">
                                     <h3 class="h5 mb-0"><i class="fas fa-code-compare"></i> Request version bump</h3>
@@ -461,6 +543,132 @@ $title = "Settings";
                         alert(error.message || 'Failed to save settings.');
                     });
             });
+
+            const trustedSendersStatus = document.getElementById('trusted_senders_status');
+            const trustedSendersList = document.getElementById('trusted_senders_list');
+            const newTrustedSender = document.getElementById('new_trusted_sender');
+            const addTrustedSender = document.getElementById('add_trusted_sender');
+            const githubLoginPattern = /^(?=.{1,39}(?:\[bot\])?$)[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9]))*(?:\[bot\])?$/;
+
+            function showTrustedSendersStatus(message, isError) {
+                trustedSendersStatus.textContent = message;
+                trustedSendersStatus.className = 'small mb-3 ' + (isError ? 'text-danger' : 'text-success');
+            }
+
+            function trustedSenderRow(sender) {
+                const row = document.createElement('li');
+                row.className = 'list-group-item d-flex align-items-center justify-content-between js-trusted-sender';
+                row.dataset.login = sender.login;
+
+                const info = document.createElement('div');
+                info.className = 'd-flex align-items-center gap-2';
+                const avatar = document.createElement('img');
+                avatar.src = sender.avatarUrl;
+                avatar.alt = '';
+                avatar.width = 32;
+                avatar.height = 32;
+                avatar.className = 'rounded-circle';
+                const text = document.createElement('div');
+                const name = document.createElement('div');
+                name.className = 'fw-semibold';
+                name.textContent = sender.login + ' ';
+                if (sender.login.endsWith('[bot]')) {
+                    const robot = document.createElement('i');
+                    robot.className = 'fas fa-robot text-muted';
+                    robot.title = 'GitHub App';
+                    name.appendChild(robot);
+                }
+                const details = document.createElement('div');
+                details.className = 'small text-muted';
+                details.textContent = '@' + sender.login + ' \u2022 Added ' + new Date(sender.addedAt || Date.now())
+                    .toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' });
+                text.append(name, details);
+                info.append(avatar, text);
+
+                const remove = document.createElement('button');
+                remove.type = 'button';
+                remove.className = 'btn btn-sm btn-outline-danger js-remove-trusted-sender';
+                remove.setAttribute('aria-label', 'Remove ' + sender.login);
+                remove.innerHTML = '<i class="fas fa-trash"></i>';
+
+                row.append(info, remove);
+                return row;
+            }
+
+            function normalizedTrustedSender() {
+                return newTrustedSender.value.trim().replace(/^@/, '');
+            }
+
+            function submitTrustedSender() {
+                const login = normalizedTrustedSender();
+                if (!githubLoginPattern.test(login)) {
+                    showTrustedSendersStatus('Enter a valid GitHub login.', true);
+                    return;
+                }
+                addTrustedSender.disabled = true;
+                newTrustedSender.disabled = true;
+                fetch('/api/v1/trusted-senders', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ login: login }),
+                })
+                    .then(async (response) => {
+                        const data = await response.json().catch(() => ({}));
+                        if (!response.ok) {
+                            throw new Error(data.error || 'Failed to add the trusted sender.');
+                        }
+                        trustedSendersList.appendChild(trustedSenderRow(data));
+                        newTrustedSender.value = '';
+                        showTrustedSendersStatus('Trusted sender added.', false);
+                    })
+                    .catch((error) => {
+                        showTrustedSendersStatus(error.message, true);
+                    })
+                    .finally(() => {
+                        newTrustedSender.disabled = false;
+                        addTrustedSender.disabled = normalizedTrustedSender() === '';
+                        newTrustedSender.focus();
+                    });
+            }
+
+            if (trustedSendersList) {
+                newTrustedSender.addEventListener('input', function () {
+                    addTrustedSender.disabled = normalizedTrustedSender() === '';
+                });
+                // The input sits inside the settings form: Enter adds the sender instead of submitting it.
+                newTrustedSender.addEventListener('keydown', function (event) {
+                    if (event.key === 'Enter') {
+                        event.preventDefault();
+                        if (normalizedTrustedSender() !== '') {
+                            submitTrustedSender();
+                        }
+                    }
+                });
+                addTrustedSender.addEventListener('click', submitTrustedSender);
+
+                trustedSendersList.addEventListener('click', function (event) {
+                    const button = event.target.closest('.js-remove-trusted-sender');
+                    if (!button) {
+                        return;
+                    }
+                    const row = button.closest('.js-trusted-sender');
+                    const login = row.dataset.login;
+                    button.disabled = true;
+                    fetch('/api/v1/trusted-senders/' + encodeURIComponent(login), { method: 'DELETE' })
+                        .then(async (response) => {
+                            if (!response.ok) {
+                                const data = await response.json().catch(() => ({}));
+                                throw new Error(data.error || 'Failed to remove the trusted sender.');
+                            }
+                            row.remove();
+                            showTrustedSendersStatus('Trusted sender removed.', false);
+                        })
+                        .catch((error) => {
+                            button.disabled = false;
+                            showTrustedSendersStatus(error.message, true);
+                        });
+                });
+            }
 
             const versionBumpStatus = document.getElementById('version_bump_status');
 
