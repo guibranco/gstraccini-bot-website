@@ -281,9 +281,11 @@ function populateRepositoriesGroupedByOrganization(repositories) {
 
         // ── Build index of existing organization cards ─────────────────────
         const existingCards = new Map();
-        removeUnmanagedChildren(groupedContainer, "organization");
-        // Direct children only: repository rows also carry data-organization.
-        groupedContainer.querySelectorAll(':scope > [data-organization]').forEach(el => {
+    removeUnmanagedChildren(groupedContainer, "organization");
+    // Direct children only: repository rows also carry data-organization.
+    groupedContainer
+      .querySelectorAll(":scope > [data-organization]")
+      .forEach((el) => {
             existingCards.set(el.dataset.organization, el);
         });
 
@@ -395,12 +397,14 @@ function filterRepositories() {
         updateURLParameters(language, visibility, isFork, hasForks, hasIssues);
 
         let counter = 0;
-        // Direct children only: repository rows also carry data-organization,
-        // and treating a row as a group would hide it (it has no nested rows).
-        document.querySelectorAll('#groupedRepositories > [data-organization]').forEach(group => {
+    // Direct children only: repository rows also carry data-organization,
+    // and treating a row as a group would hide it (it has no nested rows).
+    document
+      .querySelectorAll("#groupedRepositories > [data-organization]")
+      .forEach((group) => {
             let visibleInGroup = 0;
 
-            group.querySelectorAll('.repository-row').forEach(row => {
+        group.querySelectorAll(".repository-row").forEach((row) => {
                 const matches =
                     (!language     || row.dataset.language     === language)     &&
                     (!visibility   || row.dataset.visibility   === visibility)   &&
