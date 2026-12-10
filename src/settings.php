@@ -87,13 +87,12 @@ function renderTrustedSenderRow(array $sender): string
     $builtIn = !empty($sender['builtIn']);
 
     $details = '@' . $escapedLogin;
+    $addedAt = $builtIn ? false : strtotime((string) ($sender['addedAt'] ?? ''));
     if ($builtIn) {
         $details .= ' <span class="mx-1">&bull;</span> Trusted by default';
-    } elseif (!empty($sender['addedAt'])) {
-        $addedAt = strtotime((string) $sender['addedAt']);
-        if ($addedAt !== false) {
-            $details .= ' <span class="mx-1">&bull;</span> Added ' . date('M j, Y', $addedAt);
-        }
+    }
+    if ($addedAt !== false) {
+        $details .= ' <span class="mx-1">&bull;</span> Added ' . date('M j, Y', $addedAt);
     }
 
     $html = '<li class="list-group-item d-flex align-items-center justify-content-between js-trusted-sender" data-login="' . $escapedLogin . '">';
@@ -104,12 +103,11 @@ function renderTrustedSenderRow(array $sender): string
         $html .= ' <i class="fas fa-robot text-muted" title="GitHub App"></i>';
     }
     $html .= '</div><div class="small text-muted">' . $details . '</div></div></div>';
+    $action = '<button type="button" class="btn btn-sm btn-outline-danger js-remove-trusted-sender" aria-label="Remove ' . $escapedLogin . '"><i class="fas fa-trash"></i></button>';
     if ($builtIn) {
-        $html .= '<span class="badge bg-secondary">Default</span>';
-    } else {
-        $html .= '<button type="button" class="btn btn-sm btn-outline-danger js-remove-trusted-sender" aria-label="Remove ' . $escapedLogin . '"><i class="fas fa-trash"></i></button>';
+        $action = '<span class="badge bg-secondary">Default</span>';
     }
-    $html .= '</li>';
+    $html .= $action . '</li>';
 
     return $html;
 }
