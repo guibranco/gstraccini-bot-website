@@ -23,12 +23,9 @@ const NOTIFICATION_TYPES = new Map([
   ],
 ]);
 
-/**
- * Where a notification without its own link leads, by type.
- */
-const NOTIFICATION_FALLBACK_URLS = new Map([
-  ["integration_error", "/integrations.php"],
-]);
+// NOTIFICATION_FALLBACK_URLS is declared in notifications.js, which
+// includes/footer.php loads on every page before this script. Classic scripts
+// share one global scope, so declaring it again here throws a SyntaxError.
 
 const CONFIRMATION_KINDS = new Map([
   ["version_bump", { label: "Version bump", icon: "fa-tag", tone: "primary" }],
