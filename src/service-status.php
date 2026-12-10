@@ -100,6 +100,7 @@ require_once "includes/session.php";
       <thead>
         <tr>
           <th>Service</th>
+          <th>Version</th>
           <th>Status</th>
           <th>Last Updated</th>
         </tr>
@@ -131,6 +132,10 @@ require_once "includes/session.php";
             const nameTd = document.createElement('td');
             nameTd.textContent = service.name;
             row.appendChild(nameTd);
+
+            const versionTd = document.createElement('td');
+            versionTd.textContent = service.version ? `v${service.version}` : '—';
+            row.appendChild(versionTd);
 
             const statusTd = document.createElement('td');
             if (service.status === 'Operational') {
