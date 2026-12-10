@@ -146,6 +146,7 @@ ksort($groupedRepositories);
                                             <?php foreach ($repositories as $repo): ?>
                                                 <tr class="repository-row"
                                                     data-organization="<?php echo htmlspecialchars($organization, ENT_QUOTES, 'UTF-8'); ?>"
+                                                    data-repo-url="<?php echo htmlspecialchars($repo['url'] ?? '', ENT_QUOTES, 'UTF-8'); ?>"
                                                     data-language="<?php echo htmlspecialchars($repo['language'] ?? '', ENT_QUOTES, 'UTF-8'); ?>"
                                                     data-visibility="<?php echo htmlspecialchars($repo['visibility'], ENT_QUOTES, 'UTF-8'); ?>"
                                                     data-fork="<?php echo $repo['fork'] ? 'true' : 'false'; ?>"
