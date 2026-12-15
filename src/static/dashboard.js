@@ -717,13 +717,13 @@ function loadRecentActivities() {
 /**
  * Maps a pending action's actionType to a FontAwesome icon class and label.
  */
-function getPendingActionIcon(actionType) {
-    const icons = {
-        pull_request_ready_to_merge: { icon: 'fa-code-merge', label: 'Ready to merge' },
-        workflow_run_approval: { icon: 'fa-user-check', label: 'Awaiting approval' },
-    };
+const PENDING_ACTION_ICONS = new Map([
+    ['pull_request_ready_to_merge', { icon: 'fa-code-merge', label: 'Ready to merge' }],
+    ['workflow_run_approval', { icon: 'fa-user-check', label: 'Awaiting approval' }],
+]);
 
-    return icons[actionType] || { icon: 'fa-list-check', label: 'Pending action' };
+function getPendingActionIcon(actionType) {
+    return PENDING_ACTION_ICONS.get(actionType) || { icon: 'fa-list-check', label: 'Pending action' };
 }
 
 /**
