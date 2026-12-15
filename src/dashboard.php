@@ -198,14 +198,14 @@ function renderStateBadge($state)
             <div class="col-md-6 mb-4">
                 <div class="card h-100">
                     <div class="card-header">
-                        <h3 class="h5 mb-0"><i class="fas fa-list-check"></i> Pending Actions</h3>
+                        <h3 class="h5 mb-0"><i class="fas fa-list-check"></i> Pending Actions
+                            <span class="badge text-bg-warning rounded-pill" id="pendingActionsCount"></span>
+                        </h3>
                     </div>
-                    <ul class="list-group list-group-flush assigned-list">
-                        <li class="list-group-item">Review PR #43 in repo3</li>
-                        <li class="list-group-item">Close issue #11 in repo2</li>
-                        <li class="list-group-item">Merge PR #42 in repo1</li>
-                        <li class="list-group-item">Update README in repo2</li>
-                        <li class="list-group-item">Respond to issue #9 in repo1</li>
+                    <ul class="list-group list-group-flush assigned-list" id="pendingActions">
+                        <li class="list-group-item border-0 py-3">
+                            <i class="fas fa-spinner fa-spin"></i> Loading data...
+                        </li>
                     </ul>
                 </div>
             </div>

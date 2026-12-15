@@ -18,6 +18,7 @@ const NOTIFICATION_ICONS = new Map([
   ["pull_request_ready_to_merge", "fa-code-merge"],
   ["dependency_problem", "fa-box-open"],
   ["integration_error", "fa-key"],
+  ["workflow_run_approval", "fa-user-check"],
 ]);
 
 /**
