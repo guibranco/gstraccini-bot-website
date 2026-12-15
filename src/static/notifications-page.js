@@ -21,6 +21,10 @@ const NOTIFICATION_TYPES = new Map([
     "integration_error",
     { label: "Integration error", icon: "fa-key", tone: "danger" },
   ],
+  [
+    "workflow_run_approval",
+    { label: "Awaiting approval", icon: "fa-user-check", tone: "info" },
+  ],
 ]);
 
 // NOTIFICATION_FALLBACK_URLS is declared in notifications.js, which

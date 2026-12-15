@@ -715,6 +715,101 @@ function loadRecentActivities() {
 }
 
 /**
+ * Maps a pending action's actionType to a FontAwesome icon class and label.
+ */
+const PENDING_ACTION_ICONS = new Map([
+    ['pull_request_ready_to_merge', { icon: 'fa-code-merge', label: 'Ready to merge' }],
+    ['workflow_run_approval', { icon: 'fa-user-check', label: 'Awaiting approval' }],
+]);
+
+function getPendingActionIcon(actionType) {
+    return PENDING_ACTION_ICONS.get(actionType) || { icon: 'fa-list-check', label: 'Pending action' };
+}
+
+/**
+ * Returns the URL when it is an absolute http(s) link, otherwise null.
+ */
+function toHttpUrl(url) {
+    if (typeof url !== 'string' || url === '') return null;
+    try {
+        const parsed = new URL(url);
+        return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.href : null;
+    } catch (error) {
+        return null;
+    }
+}
+
+/**
+ * Fetches the signed-in user's unread pending actions (e.g. pull requests
+ * ready to merge, workflow runs awaiting approval) and renders them into the
+ * Pending Actions box.
+ */
+function loadPendingActions() {
+    const list = document.getElementById('pendingActions');
+    if (!list) return;
+    const count = document.getElementById('pendingActionsCount');
+
+    fetch('/api/v1/pending-actions')
+        .then(response => {
+            if (!response.ok) {
+                throw new Error(`HTTP error! status: ${response.status} - ${response.statusText}`);
+            }
+            return response.json();
+        })
+        .then(actions => {
+            if (!Array.isArray(actions)) {
+                throw new Error('Invalid response format');
+            }
+
+            list.innerHTML = '';
+            if (count) count.textContent = actions.length > 0 ? actions.length : '';
+
+            if (actions.length === 0) {
+                const emptyItem = document.createElement('li');
+                emptyItem.className = 'list-group-item list-group-item-light text-center py-4';
+                emptyItem.innerHTML = `
+                    <i class="fas fa-check-circle text-success fa-2x mb-2"></i>
+                    <h6 class="text-muted mb-1">Nothing waiting on you</h6>
+                `;
+                list.appendChild(emptyItem);
+                return;
+            }
+
+            actions.forEach(action => {
+                const { icon, label } = getPendingActionIcon(action.actionType);
+                const url = toHttpUrl(action.url);
+                const title = escapeHtml(action.title || '(untitled)');
+                const repository = [action.repositoryOwner, action.repositoryName].filter(Boolean).join('/');
+                const pullRequest = action.pullRequestNumber ? ` #${escapeHtml(String(action.pullRequestNumber))}` : '';
+
+                const li = document.createElement('li');
+                li.className = 'list-group-item border-0 py-3';
+                li.innerHTML = `
+                    <div class="mb-1"><i class="fas ${icon} me-2 text-warning" aria-hidden="true"></i>${label}: ${url
+                        ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer" class="text-decoration-none fw-bold text-dark">${title}</a>`
+                        : title}</div>
+                    <div class="text-muted small">
+                        <i class="fab fa-github me-1"></i>${escapeHtml(repository)}${pullRequest}
+                        <span class="mx-1">&middot;</span>
+                        <i class="fas fa-clock me-1"></i>${formatDate(action.createdAt)}
+                    </div>
+                `;
+                list.appendChild(li);
+            });
+        })
+        .catch(error => {
+            console.error('Error loading pending actions:', error);
+            if (count) count.textContent = '';
+            list.innerHTML = `
+                <li class="list-group-item list-group-item-danger text-center py-3">
+                    <i class="fas fa-exclamation-triangle me-2"></i>
+                    <strong>Failed to load pending actions</strong>
+                </li>
+            `;
+        });
+}
+
+/**
  * Adds a click event listener to the refresh button that updates the dashboard.
  */
 function addRefreshButton() {
@@ -731,6 +826,7 @@ function addRefreshButton() {
             
             retryCount = 0;
             loadData();
+            loadPendingActions();
             
             setTimeout(() => {
                 refreshBtn.innerHTML = originalHtml;
@@ -786,6 +882,8 @@ function initialize() {
     loadStats();
 
     loadRecentActivities();
+
+    loadPendingActions();
 
     loadData();
     
