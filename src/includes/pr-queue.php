@@ -21,6 +21,12 @@
  *
  * Results are keyed per pull request (owner/repo#number), so polls and users
  * that see the same pull request share a single GitHub lookup.
+ *
+ * Per-repository rule in the drain job (see prQueueHandleMessage()):
+ *   - the first pull request of a repository is always checked;
+ *   - a later one is skipped (status "skipped", no GitHub calls) when another
+ *     open pull request of the same repository is already good to go, and
+ *     checked as well when none of them is.
  */
 
 require_once __DIR__ . '/github-api.php';
@@ -54,8 +60,15 @@ const PR_QUEUE_TTL_UNSETTLED = 180;
 const PR_QUEUE_TTL_FAILED = 600;
 /** The drain job stops calling GitHub for a user below this remaining quota. */
 const PR_QUEUE_RATE_LIMIT_FLOOR = 1000;
+/** Wait before re-checking a pull request skipped because a sibling is good to go. */
+const PR_QUEUE_TTL_SKIPPED = 300;
 /** Seconds the raw assigned-issues list is cached in the session. */
 const PR_QUEUE_ISSUES_CACHE_TTL = 120;
+/**
+ * Pages of 100 assigned issues fetched per refresh. Effectively "all of them";
+ * the cap only guards against a runaway pagination loop.
+ */
+const PR_QUEUE_ISSUES_MAX_PAGES = 50;
 /** The drain job stops after this many seconds without a message... */
 const PR_QUEUE_DRAIN_IDLE_SECONDS = 10;
 /** ...or after this many seconds in total (loop_requests calls it again). */
@@ -389,6 +402,9 @@ function prQueueNeedsRefresh(?array $row, ?string $issueUpdatedAt, int $now): bo
         $stale   = $changed || (int) $row['processed_at'] < ($now - $ttl);
     } elseif ($status === 'failed') {
         $stale = (int) $row['processed_at'] < ($now - PR_QUEUE_TTL_FAILED);
+    } elseif ($status === 'skipped') {
+        $changed = $issueUpdatedAt !== null && $row['issue_updated_at'] !== $issueUpdatedAt;
+        $stale   = $changed || (int) $row['processed_at'] < ($now - PR_QUEUE_TTL_SKIPPED);
     } else {
         $stale = true; // never seen, or released
     }
@@ -492,6 +508,31 @@ function prQueueKey(array $issue): string
 }
 
 /**
+ * Repository part ("owner/repo") of a pull request key.
+ */
+function prQueueRepoOf(string $key): string
+{
+    $hash = strrpos($key, '#');
+
+    return $hash === false ? $key : substr($key, 0, $hash);
+}
+
+/**
+ * The user's open pull request keys that share a repository with the batch,
+ * so the drain job only trusts stored results of pull requests still open.
+ *
+ * @param list<string> $batch
+ * @param string[]     $allKeys Every open pull request key of the user.
+ * @return list<string>
+ */
+function prQueueOpenKeysForBatch(array $batch, array $allKeys): array
+{
+    $repos = array_flip(array_map('prQueueRepoOf', $batch));
+
+    return array_values(array_filter($allKeys, static fn ($key) => isset($repos[prQueueRepoOf($key)])));
+}
+
+/**
  * Applies stored enrichment fields to a formatted pull request.
  */
 function prQueueApplyData(array $item, ?array $row): array
@@ -560,6 +601,7 @@ function prQueuePublishBatch(array $batch, array $prIssues, string $token, strin
             'html_url'   => $prIssues[$key]['html_url'] ?? '',
             'updated_at' => $prIssues[$key]['updated_at'] ?? null,
         ], $batch),
+        'open_keys'  => prQueueOpenKeysForBatch($batch, array_keys($prIssues)),
     ];
 
     try {
@@ -724,10 +766,17 @@ function prQueueOpenMessage(string $body, int $now): ?array
  * Processes one batch message: looks each pull request up on GitHub and stores
  * the result immediately so the SSE stream can push it to the browser.
  *
+ * Per repository:
+ *   - a pull request from a repository not seen yet is checked;
+ *   - a pull request from a repository that already has a good-to-go pull
+ *     request (checked earlier in this batch, or stored and still fresh for an
+ *     open pull request listed in "open_keys") is skipped without GitHub calls;
+ *   - otherwise (the earlier ones are not good to go) it is checked as well.
+ *
  * Never throws for per-item problems: failures are recorded and retried by a
  * later poll once PR_QUEUE_TTL_FAILED has passed.
  *
- * @return int Number of pull requests processed.
+ * @return int Number of pull requests looked up on GitHub.
  */
 function prQueueHandleMessage(string $body, ?callable $fetch = null, ?int $now = null): int
 {
@@ -739,24 +788,96 @@ function prQueueHandleMessage(string $body, ?callable $fetch = null, ?int $now =
 
     ['message' => $message, 'keys' => $keys, 'login' => $login, 'token' => $token] = $opened;
 
+    // Messages published before open_keys existed only use what this batch finds.
+    $openKeys  = is_array($message['open_keys'] ?? null) ? $message['open_keys'] : null;
+    $goodToGo  = [];
     $processed = 0;
+    $skipped   = 0;
+
     foreach ($message['items'] as $index => $item) {
         $time = $now ?? time();
+        $repo = prQueueRepoOf($item['key']);
+
+        $goodToGo[$repo] ??= prQueueFindGoodToGo($repo, $item['key'], $openKeys, $time);
+        if ($goodToGo[$repo] !== null) {
+            prQueueSaveSkipped($item, $goodToGo[$repo], $time);
+            $skipped++;
+            continue;
+        }
 
         if (prQueueIsRateLimited($login, $time)) {
-            prQueueRelease(array_slice($keys, $index));
+            $remaining = array_slice($keys, $index);
+            prQueueRelease($remaining);
             logNotice('Rate limit floor reached for {login}; released {count} pull request(s)', [
                 'login' => $login,
-                'count' => count($keys) - $index,
+                'count' => count($remaining),
             ], 'queue');
             break;
         }
 
-        prQueueProcessItem($item, $token, $login, $fetch, $time);
+        if (prQueueProcessItem($item, $token, $login, $fetch, $time)) {
+            $goodToGo[$repo] = $item['key'];
+        }
         $processed++;
     }
 
+    if ($skipped > 0) {
+        logDebug('Skipped {count} pull request(s) whose repository already has one good to go', [
+            'count' => $skipped,
+            'login' => $login,
+        ], 'queue');
+    }
+
     return $processed;
+}
+
+/**
+ * Finds another open pull request of $repo whose stored result is good to go
+ * and still fresh. Only pull requests listed in $openKeys count, so a merged
+ * or closed one never blocks its siblings; without $openKeys nothing counts.
+ *
+ * @param string[]|null $openKeys
+ * @return string|null The key of the good-to-go pull request.
+ */
+function prQueueFindGoodToGo(string $repo, string $exceptKey, ?array $openKeys, int $now): ?string
+{
+    if (empty($openKeys)) {
+        return null;
+    }
+
+    $prefix = $repo . '#';
+    $stmt   = prQueueDb()->prepare(
+        "SELECT pr_key, data FROM pr_status
+          WHERE substr(pr_key, 1, ?) = ? AND pr_key <> ?
+            AND status = 'done' AND data IS NOT NULL AND processed_at >= ?
+          ORDER BY processed_at DESC"
+    );
+    $stmt->execute([strlen($prefix), $prefix, $exceptKey, $now - PR_QUEUE_TTL_SETTLED]);
+
+    $open = array_flip($openKeys);
+    foreach ($stmt->fetchAll() as $row) {
+        $data = json_decode($row['data'], true);
+        if (isset($open[$row['pr_key']]) && ($data['is_valid_pr'] ?? false) === true) {
+            return $row['pr_key'];
+        }
+    }
+
+    return null;
+}
+
+/**
+ * Records a pull request skipped because $goodKey, of the same repository, is
+ * good to go. It is re-checked after PR_QUEUE_TTL_SKIPPED or when it changes.
+ *
+ * @param array{key: string, updated_at?: string|null} $item
+ */
+function prQueueSaveSkipped(array $item, string $goodKey, int $time): void
+{
+    prQueueSaveResult($item['key'], 'skipped', [
+        'state'       => 'skipped',
+        'is_valid_pr' => false,
+        'skipped_for' => $goodKey,
+    ], $item['updated_at'] ?? null, $time);
 }
 
 /**
@@ -764,27 +885,32 @@ function prQueueHandleMessage(string $body, ?callable $fetch = null, ?int $now =
  * outcome: "done" with the enrichment fields, or "failed" to retry later.
  *
  * @param array{key: string, url: string, html_url?: string, updated_at?: string|null} $item
+ * @return bool True when the pull request is good to go.
  */
-function prQueueProcessItem(array $item, string $token, string $login, callable $fetch, int $time): void
+function prQueueProcessItem(array $item, string $token, string $login, callable $fetch, int $time): bool
 {
     $pullRequest = $fetch($item['url'], $token);
     prQueueTrackRateLimit($login, $time);
 
     if ($pullRequest === null || !isset($pullRequest['body']) || !is_array($pullRequest['body'])) {
         prQueueSaveResult($item['key'], 'failed', null, $item['updated_at'] ?? null, $time);
-        return;
+        return false;
     }
 
     $enriched = enrichPullRequestData(['url' => $item['html_url'] ?? $item['url']], $pullRequest, $token, $fetch);
     prQueueTrackRateLimit($login, $time);
 
+    $isGoodToGo = ($enriched['is_valid_pr'] ?? false) === true;
+
     prQueueSaveResult($item['key'], 'done', [
         'state'           => $enriched['state'] ?? null,
         'mergeable'       => $enriched['mergeable'] ?? null,
         'mergeable_state' => $enriched['mergeable_state'] ?? null,
-        'is_valid_pr'     => $enriched['is_valid_pr'] ?? false,
+        'is_valid_pr'     => $isGoodToGo,
         'status_total'    => $enriched['status_total'] ?? null,
     ], $item['updated_at'] ?? null, $time);
+
+    return $isGoodToGo;
 }
 
 function prQueueTrackRateLimit(string $login, int $now): void

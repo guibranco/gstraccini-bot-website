@@ -274,6 +274,166 @@ class PrQueueTest extends TestCase
         $this->assertTrue($data['is_valid_pr']);
     }
 
+    /**
+     * Fake GitHub: pull requests listed in $good are mergeable with green CI,
+     * all others fail CI. Records every URL called.
+     *
+     * @param int[] $good
+     */
+    private function fakeGitHub(array $good, array &$calls): callable
+    {
+        return function (string $url) use ($good, &$calls) {
+            $calls[] = $url;
+            if (preg_match('#/repos/([^/]+/[^/]+)/pulls/(\d+)$#', $url, $m)) {
+                return ['headers' => '', 'body' => [
+                    'mergeable'       => true,
+                    'mergeable_state' => 'clean',
+                    'head'            => ['sha' => 'sha' . $m[2], 'repo' => ['url' => 'https://api.github.com/repos/' . $m[1]]],
+                ]];
+            }
+            if (preg_match('#/commits/sha(\d+)/status$#', $url, $m)) {
+                return ['headers' => '', 'body' => [
+                    'state'       => in_array((int) $m[1], $good, true) ? 'success' : 'failure',
+                    'total_count' => 1,
+                ]];
+            }
+            return null;
+        };
+    }
+
+    private function issueIn(string $fullName, int $number): array
+    {
+        $issue = $this->issue($number);
+        [$owner, $name] = explode('/', $fullName);
+        $issue['html_url']                = "https://github.com/$fullName/pull/$number";
+        $issue['repository']['name']      = $name;
+        $issue['repository']['full_name'] = $fullName;
+        $issue['repository']['owner']     = ['login' => $owner];
+        $issue['pull_request']['url']     = "https://api.github.com/repos/$fullName/pulls/$number";
+
+        return $issue;
+    }
+
+    private function queueAndCapture(array $issues): array
+    {
+        $message = null;
+        buildQueuedPullRequests($issues, 'token', 'guibranco', function (array $m) use (&$message) {
+            $message = $m;
+        }, self::NOW);
+
+        return $message;
+    }
+
+    public function testWorkerChecksFirstPullRequestOfEachRepositoryAndSkipsSiblingsOfAGoodOne(): void
+    {
+        $message = $this->queueAndCapture([
+            $this->issueIn('guibranco/a', 1),
+            $this->issueIn('guibranco/a', 2),
+            $this->issueIn('guibranco/b', 3),
+        ]);
+
+        $calls     = [];
+        $processed = prQueueHandleMessage(json_encode($message), $this->fakeGitHub([1, 3], $calls), self::NOW + 5);
+
+        $this->assertSame(2, $processed);
+        $this->assertNotContains('https://api.github.com/repos/guibranco/a/pulls/2', $calls);
+
+        $rows = prQueueLoadRows(['guibranco/a#1', 'guibranco/a#2', 'guibranco/b#3']);
+        $this->assertSame('done', $rows['guibranco/a#1']['status']);
+        $this->assertSame('done', $rows['guibranco/b#3']['status']);
+        $this->assertSame('skipped', $rows['guibranco/a#2']['status']);
+        $skipped = json_decode($rows['guibranco/a#2']['data'], true);
+        $this->assertSame('skipped', $skipped['state']);
+        $this->assertSame('guibranco/a#1', $skipped['skipped_for']);
+    }
+
+    public function testWorkerKeepsCheckingSiblingsWhileNoneIsGoodToGo(): void
+    {
+        $message = $this->queueAndCapture([
+            $this->issueIn('guibranco/a', 1),
+            $this->issueIn('guibranco/a', 2),
+            $this->issueIn('guibranco/a', 3),
+            $this->issueIn('guibranco/a', 4),
+        ]);
+
+        $calls     = [];
+        $processed = prQueueHandleMessage(json_encode($message), $this->fakeGitHub([2], $calls), self::NOW + 5);
+
+        // #1 fails, so #2 is checked; #2 is good to go, so #3 and #4 are skipped.
+        $this->assertSame(2, $processed);
+        $rows = prQueueLoadRows(['guibranco/a#1', 'guibranco/a#2', 'guibranco/a#3', 'guibranco/a#4']);
+        $this->assertSame('done', $rows['guibranco/a#1']['status']);
+        $this->assertSame('done', $rows['guibranco/a#2']['status']);
+        $this->assertSame('skipped', $rows['guibranco/a#3']['status']);
+        $this->assertSame('skipped', $rows['guibranco/a#4']['status']);
+    }
+
+    public function testWorkerSkipsWhenAStoredOpenSiblingIsGoodToGo(): void
+    {
+        prQueueSaveResult('guibranco/a#1', 'done', [
+            'state' => 'success', 'mergeable' => true, 'mergeable_state' => 'clean', 'is_valid_pr' => true,
+        ], '2026-11-01T00:00:00Z', self::NOW);
+
+        $message = $this->queueAndCapture([$this->issueIn('guibranco/a', 1), $this->issueIn('guibranco/a', 2)]);
+
+        $this->assertSame(['guibranco/a#2'], array_column($message['items'], 'key'));
+        $this->assertSame(['guibranco/a#1', 'guibranco/a#2'], $message['open_keys']);
+
+        $calls     = [];
+        $processed = prQueueHandleMessage(json_encode($message), $this->fakeGitHub([], $calls), self::NOW + 5);
+
+        $this->assertSame(0, $processed);
+        $this->assertSame([], $calls);
+        $this->assertSame('skipped', prQueueLoadRows(['guibranco/a#2'])['guibranco/a#2']['status']);
+    }
+
+    public function testStoredGoodSiblingThatIsNoLongerOpenOrIsStaleDoesNotBlock(): void
+    {
+        // #9 was good to go but is not in the user's list any more (merged/closed).
+        prQueueSaveResult('guibranco/a#9', 'done', ['is_valid_pr' => true], null, self::NOW);
+        // #8 is still open but its good result is older than the settled TTL.
+        prQueueSaveResult('guibranco/a#8', 'done', ['is_valid_pr' => true], null, self::NOW - PR_QUEUE_TTL_SETTLED - 10);
+
+        $this->assertNull(prQueueFindGoodToGo('guibranco/a', 'guibranco/a#2', ['guibranco/a#2', 'guibranco/a#8'], self::NOW));
+        $this->assertNull(prQueueFindGoodToGo('guibranco/a', 'guibranco/a#2', null, self::NOW));
+        $this->assertSame(
+            'guibranco/a#9',
+            prQueueFindGoodToGo('guibranco/a', 'guibranco/a#2', ['guibranco/a#2', 'guibranco/a#9'], self::NOW)
+        );
+        // A repository whose name only starts the same is not a sibling.
+        $this->assertNull(prQueueFindGoodToGo('guibranco/a-b', 'guibranco/a-b#1', ['guibranco/a#9'], self::NOW));
+    }
+
+    public function testOpenKeysOnlyCoverTheBatchRepositories(): void
+    {
+        $this->assertSame(
+            ['o/a#1', 'o/a#2'],
+            prQueueOpenKeysForBatch(['o/a#1'], ['o/a#1', 'o/a#2', 'o/b#3'])
+        );
+        $this->assertSame('owner/repo', prQueueRepoOf('owner/repo#12'));
+    }
+
+    public function testSkippedPullRequestIsRecheckedLaterOrWhenItChanges(): void
+    {
+        $row = ['status' => 'skipped', 'issue_updated_at' => '2026-11-01T00:00:00Z', 'processed_at' => self::NOW, 'data' => null];
+
+        $this->assertFalse(prQueueNeedsRefresh($row, '2026-11-01T00:00:00Z', self::NOW + 60));
+        $this->assertTrue(prQueueNeedsRefresh($row, '2026-11-01T00:00:00Z', self::NOW + PR_QUEUE_TTL_SKIPPED + 1));
+        $this->assertTrue(prQueueNeedsRefresh($row, '2026-11-02T00:00:00Z', self::NOW + 60));
+    }
+
+    public function testStreamReportsSkippedPullRequestsAsSettled(): void
+    {
+        $since   = prQueueMaxSeq();
+        prQueueSaveSkipped(['key' => 'guibranco/a#2'], 'guibranco/a#1', self::NOW);
+
+        $poll = prQueueStreamPoll(['guibranco/a#2'], $since);
+
+        $this->assertTrue($poll['done']);
+        $this->assertSame('skipped', $poll['events'][0]['payload']['state']);
+        $this->assertFalse($poll['events'][0]['payload']['refreshing']);
+    }
+
     public function testWorkerDiscardsExpiredMessagesAndReleasesRows(): void
     {
         $message = null;

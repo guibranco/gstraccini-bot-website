@@ -6,15 +6,18 @@
 require_once __DIR__ . '/../../includes/pr-queue.php';
 
 /**
- * Fetches all assigned GitHub issues, validates the response, and terminates
- * with a 500 error when the upstream call fails.
+ * Fetches all assigned GitHub issues (every page, up to PR_QUEUE_ISSUES_MAX_PAGES),
+ * validates the response, and terminates with a 500 error when the upstream call fails.
+ *
+ * Fetching every page is affordable because the per-PR lookups are no longer done
+ * here: they go through the queue (see includes/pr-queue.php), which paces them.
  *
  * @param  string $token GitHub API token.
  * @return array         Raw issue/PR list from the GitHub API.
  */
 function fetchAssignedIssues(string $token): array
 {
-    $issues = fetchAllGitHubPages(gitHubApiUrl('issues?per_page=100'), $token, 1);
+    $issues = fetchAllGitHubPages(gitHubApiUrl('issues?per_page=100'), $token, PR_QUEUE_ISSUES_MAX_PAGES);
 
     if ($issues === false || !is_array($issues)) {
         logError("Failed to fetch assigned issues from the GitHub API", [], 'github');
