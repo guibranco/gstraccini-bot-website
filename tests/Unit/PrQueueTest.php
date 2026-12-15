@@ -217,8 +217,8 @@ class PrQueueTest extends TestCase
         }
 
         $message = null;
-        buildQueuedPullRequests($issues, 'token', 'guibranco', function (array $m) use (&$message) {
-            $message = $m;
+        buildQueuedPullRequests($issues, 'token', 'guibranco', function (array $published) use (&$message) {
+            $message = $published;
         }, self::NOW);
 
         $this->assertCount(PR_QUEUE_MAX_BATCH, $message['items']);
@@ -284,16 +284,16 @@ class PrQueueTest extends TestCase
     {
         return function (string $url) use ($good, &$calls) {
             $calls[] = $url;
-            if (preg_match('#/repos/([^/]+/[^/]+)/pulls/(\d+)$#', $url, $m)) {
+            if (preg_match('#/repos/([^/]+/[^/]+)/pulls/(\d+)$#', $url, $match)) {
                 return ['headers' => '', 'body' => [
                     'mergeable'       => true,
                     'mergeable_state' => 'clean',
-                    'head'            => ['sha' => 'sha' . $m[2], 'repo' => ['url' => 'https://api.github.com/repos/' . $m[1]]],
+                    'head'            => ['sha' => 'sha' . $match[2], 'repo' => ['url' => 'https://api.github.com/repos/' . $match[1]]],
                 ]];
             }
-            if (preg_match('#/commits/sha(\d+)/status$#', $url, $m)) {
+            if (preg_match('#/commits/sha(\d+)/status$#', $url, $match)) {
                 return ['headers' => '', 'body' => [
-                    'state'       => in_array((int) $m[1], $good, true) ? 'success' : 'failure',
+                    'state'       => in_array((int) $match[1], $good, true) ? 'success' : 'failure',
                     'total_count' => 1,
                 ]];
             }
@@ -317,14 +317,14 @@ class PrQueueTest extends TestCase
     private function queueAndCapture(array $issues): array
     {
         $message = null;
-        buildQueuedPullRequests($issues, 'token', 'guibranco', function (array $m) use (&$message) {
-            $message = $m;
+        buildQueuedPullRequests($issues, 'token', 'guibranco', function (array $published) use (&$message) {
+            $message = $published;
         }, self::NOW);
 
         return $message;
     }
 
-    public function testWorkerChecksFirstPullRequestOfEachRepositoryAndSkipsSiblingsOfAGoodOne(): void
+    public function testWorkerSkipsSiblingsOfGoodPr(): void
     {
         $message = $this->queueAndCapture([
             $this->issueIn('guibranco/a', 1),
@@ -347,7 +347,7 @@ class PrQueueTest extends TestCase
         $this->assertSame('guibranco/a#1', $skipped['skipped_for']);
     }
 
-    public function testWorkerKeepsCheckingSiblingsWhileNoneIsGoodToGo(): void
+    public function testWorkerChecksUntilOneIsGood(): void
     {
         $message = $this->queueAndCapture([
             $this->issueIn('guibranco/a', 1),
@@ -368,7 +368,7 @@ class PrQueueTest extends TestCase
         $this->assertSame('skipped', $rows['guibranco/a#4']['status']);
     }
 
-    public function testWorkerSkipsWhenAStoredOpenSiblingIsGoodToGo(): void
+    public function testWorkerSkipsStoredGoodSibling(): void
     {
         prQueueSaveResult('guibranco/a#1', 'done', [
             'state' => 'success', 'mergeable' => true, 'mergeable_state' => 'clean', 'is_valid_pr' => true,
@@ -387,7 +387,7 @@ class PrQueueTest extends TestCase
         $this->assertSame('skipped', prQueueLoadRows(['guibranco/a#2'])['guibranco/a#2']['status']);
     }
 
-    public function testStoredGoodSiblingThatIsNoLongerOpenOrIsStaleDoesNotBlock(): void
+    public function testClosedOrStaleSiblingDoesNotBlock(): void
     {
         // #9 was good to go but is not in the user's list any more (merged/closed).
         prQueueSaveResult('guibranco/a#9', 'done', ['is_valid_pr' => true], null, self::NOW);
@@ -404,7 +404,7 @@ class PrQueueTest extends TestCase
         $this->assertNull(prQueueFindGoodToGo('guibranco/a-b', 'guibranco/a-b#1', ['guibranco/a#9'], self::NOW));
     }
 
-    public function testOpenKeysOnlyCoverTheBatchRepositories(): void
+    public function testOpenKeysCoverBatchRepositories(): void
     {
         $this->assertSame(
             ['o/a#1', 'o/a#2'],
@@ -413,7 +413,7 @@ class PrQueueTest extends TestCase
         $this->assertSame('owner/repo', prQueueRepoOf('owner/repo#12'));
     }
 
-    public function testSkippedPullRequestIsRecheckedLaterOrWhenItChanges(): void
+    public function testSkippedPrIsRecheckedLater(): void
     {
         $row = ['status' => 'skipped', 'issue_updated_at' => '2026-11-01T00:00:00Z', 'processed_at' => self::NOW, 'data' => null];
 
@@ -422,7 +422,7 @@ class PrQueueTest extends TestCase
         $this->assertTrue(prQueueNeedsRefresh($row, '2026-11-02T00:00:00Z', self::NOW + 60));
     }
 
-    public function testStreamReportsSkippedPullRequestsAsSettled(): void
+    public function testStreamReportsSkippedAsSettled(): void
     {
         $since   = prQueueMaxSeq();
         prQueueSaveSkipped(['key' => 'guibranco/a#2'], 'guibranco/a#1', self::NOW);
