@@ -53,9 +53,27 @@ $title = "Notifications";
         <section class="inbox-section" aria-labelledby="notifications-heading">
             <div class="inbox-section-header">
                 <h2 class="h5 mb-0" id="notifications-heading">
-                    <i class="fas fa-bell text-primary me-2" aria-hidden="true"></i>Unread notifications
-                    <span class="badge rounded-pill text-bg-primary ms-1 d-none" id="notifications-count"></span>
+                    <i class="fas fa-bell text-primary me-2" aria-hidden="true"></i>Notifications
                 </h2>
+                <small class="text-body-secondary">Opening a notification marks it as read; read ones stay here, not in the bell.</small>
+            </div>
+
+            <div class="inbox-tabs" role="tablist" aria-label="Show notifications">
+                <button type="button" class="btn inbox-tab active" id="notifications-tab-all" data-filter="all"
+                    role="tab" aria-selected="true" aria-controls="notifications-list">
+                    <i class="fas fa-list" aria-hidden="true"></i> View All
+                    <span class="inbox-tab-count d-none" id="notifications-all-count"></span>
+                </button>
+                <button type="button" class="btn inbox-tab" id="notifications-tab-unread" data-filter="unread"
+                    role="tab" aria-selected="false" aria-controls="notifications-list">
+                    <i class="fas fa-envelope" aria-hidden="true"></i> Unread
+                    <span class="inbox-tab-count d-none" id="notifications-unread-count"></span>
+                </button>
+                <button type="button" class="btn inbox-tab" id="notifications-tab-read" data-filter="read"
+                    role="tab" aria-selected="false" aria-controls="notifications-list">
+                    <i class="fas fa-envelope-open" aria-hidden="true"></i> Read
+                    <span class="inbox-tab-count d-none" id="notifications-read-count"></span>
+                </button>
             </div>
 
             <div class="inbox-toolbar" id="notifications-toolbar" hidden>
@@ -74,7 +92,7 @@ $title = "Notifications";
                 </select>
             </div>
 
-            <ul class="inbox-list" id="notifications-list" aria-busy="true"></ul>
+            <ul class="inbox-list" id="notifications-list" role="tabpanel" aria-busy="true"></ul>
         </section>
     </main>
 
