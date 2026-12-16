@@ -1,3 +1,4 @@
+/* global markNotificationsRead, locallyReadNotifications, NOTIFICATION_FALLBACK_URLS */
 /**
  * Notifications page: "Waiting on you" (pending confirmations) and
  * notifications in View All / Unread / Read tabs, with search and
@@ -478,7 +479,10 @@ function buildNotificationRow(notification) {
   }
   const readAt = notification.isRead ? parseApiDate(notification.readAt) : null;
   body.append(
-    buildMeta(notification, readAt ? [`Read ${describeAge(readAt).toLowerCase()}`] : [])
+    buildMeta(
+      notification,
+      readAt ? [`Read ${describeAge(readAt).toLowerCase()}`] : [],
+    ),
   );
 
   const href = notificationHref(notification);
@@ -507,7 +511,10 @@ function buildNotificationRow(notification) {
 
   // Without a link there is nothing to open: an unread one gets a button instead.
   if (!href && !notification.isRead) {
-    const button = el("button", "btn btn-sm btn-outline-secondary inbox-mark-read");
+    const button = el(
+      "button",
+      "btn btn-sm btn-outline-secondary inbox-mark-read",
+    );
     button.type = "button";
     button.append(iconEl("fa-check", "me-1"), "Mark as read");
     button.setAttribute("aria-label", `Mark as read: ${title}`);
@@ -800,7 +807,7 @@ function renderNotifications() {
   const repo = document.getElementById("notifications-repo-filter").value;
   const tab = inboxState.tab;
   const all = inboxState.notifications.filter(
-    (n) => tab === "all" || (tab === "read") === Boolean(n.isRead)
+    (n) => tab === "all" || (tab === "read") === Boolean(n.isRead),
   );
 
   if (all.length === 0) {
@@ -872,7 +879,7 @@ function selectNotificationsTab(tab, render = true) {
     "",
     inboxState.tab === "all"
       ? window.location.pathname + window.location.search
-      : `#${inboxState.tab}`
+      : `#${inboxState.tab}`,
   );
   if (render) {
     renderNotifications();
@@ -927,7 +934,7 @@ function loadNotifications(onDone) {
     (error) => {
       console.error("Error loading notifications:", error);
       ["all", "unread", "read"].forEach((tab) =>
-        setTabCount(`notifications-${tab}-count`, null)
+        setTabCount(`notifications-${tab}-count`, null),
       );
       toolbar.hidden = true;
       showError(list, "Couldn't load your notifications.", () =>
@@ -980,7 +987,7 @@ document.addEventListener("DOMContentLoaded", () => {
     .addEventListener("change", renderNotifications);
   document.querySelectorAll(".inbox-tab").forEach((button) => {
     button.addEventListener("click", () =>
-      selectNotificationsTab(button.dataset.filter)
+      selectNotificationsTab(button.dataset.filter),
     );
   });
   selectNotificationsTab(inboxState.tab, false);

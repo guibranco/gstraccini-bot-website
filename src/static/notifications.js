@@ -46,7 +46,7 @@ function markNotificationsRead(sequences) {
   valid.forEach((s) => locallyReadNotifications.add(s));
   // Lets notifications.php move them to its Read tab straight away.
   document.dispatchEvent(
-    new CustomEvent("notifications:read", { detail: valid })
+    new CustomEvent("notifications:read", { detail: valid }),
   );
 
   return Promise.all(
@@ -63,16 +63,19 @@ function markNotificationsRead(sequences) {
           }
           locallyReadNotifications.delete(sequence);
           console.error(
-            `Couldn't mark notification ${sequence} as read: HTTP ${response.status}`
+            `Couldn't mark notification ${sequence} as read: HTTP ${response.status}`,
           );
           return null;
         })
         .catch((error) => {
           locallyReadNotifications.delete(sequence);
-          console.error(`Couldn't mark notification ${sequence} as read:`, error);
+          console.error(
+            `Couldn't mark notification ${sequence} as read:`,
+            error,
+          );
           return null;
-        })
-    )
+        }),
+    ),
   ).then((results) => results.filter((s) => s !== null));
 }
 
@@ -243,10 +246,7 @@ function processNotifications(notifications) {
   // Read ones live on notifications.php only; drop any flagged in this page
   // that the API hasn't caught up with yet.
   const unread = notifications.filter(
-    (n) =>
-      n &&
-      n.isRead !== true &&
-      !locallyReadNotifications.has(n.sequence)
+    (n) => n && n.isRead !== true && !locallyReadNotifications.has(n.sequence),
   );
   let remaining = unread.length;
 
@@ -296,11 +296,11 @@ function processNotifications(notifications) {
             item.remove();
             if (notificationsMenu.childElementCount === 0) {
               notificationsMenu.appendChild(
-                createMenuItem("No new notifications.")
+                createMenuItem("No new notifications."),
               );
             }
           }, 0);
-        }
+        },
       );
       notificationsMenu.appendChild(item);
     }

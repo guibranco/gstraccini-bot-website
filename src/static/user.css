@@ -542,11 +542,7 @@ footer nav ul li a:hover {
   font-size: 0.75rem;
 }
 
-.inbox-tab-count.d-none {
-  display: none !important;
-}
-
-@media (max-width: 576px) {
+@media (width <= 576px) {
   .inbox-tab {
     flex: 1 1 100%;
     justify-content: center;
