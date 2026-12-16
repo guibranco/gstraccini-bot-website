@@ -64,7 +64,7 @@ if ($method !== 'GET') {
     exit();
 }
 
-$status = $_GET['status'] ?? 'unread';
+$status = ($_GET['status'] ?? 'unread');
 if (in_array($status, ['unread', 'read', 'all'], true) === false) {
     http_response_code(400);
     echo json_encode(['error' => 'Invalid status: use unread, read or all']);
