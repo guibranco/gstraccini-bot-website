@@ -720,6 +720,7 @@ function loadRecentActivities() {
 const PENDING_ACTION_ICONS = new Map([
     ['pull_request_ready_to_merge', { icon: 'fa-code-merge', label: 'Ready to merge' }],
     ['workflow_run_approval', { icon: 'fa-user-check', label: 'Awaiting approval' }],
+    ['merge_conflict', { icon: 'fa-code-compare', label: 'Merge conflict' }],
 ]);
 
 function getPendingActionIcon(actionType) {

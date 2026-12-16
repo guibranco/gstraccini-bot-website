@@ -25,6 +25,10 @@ const NOTIFICATION_TYPES = new Map([
     "workflow_run_approval",
     { label: "Awaiting approval", icon: "fa-user-check", tone: "info" },
   ],
+  [
+    "merge_conflict",
+    { label: "Merge conflict", icon: "fa-code-compare", tone: "danger" },
+  ],
 ]);
 
 // NOTIFICATION_FALLBACK_URLS is declared in notifications.js, which

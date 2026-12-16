@@ -19,6 +19,7 @@ const NOTIFICATION_ICONS = new Map([
   ["dependency_problem", "fa-box-open"],
   ["integration_error", "fa-key"],
   ["workflow_run_approval", "fa-user-check"],
+  ["merge_conflict", "fa-code-compare"],
 ]);
 
 /**
