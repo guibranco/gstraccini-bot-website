@@ -56,6 +56,12 @@ const CONFIRMATION_KINDS = new Map([
 
 const NOTIFICATION_TABS = new Set(["all", "unread", "read"]);
 
+const EMPTY_TAB_STATES = new Map([
+  ["all", ["fa-inbox", "No notifications yet."]],
+  ["unread", ["fa-inbox", "You're all caught up. No unread notifications."]],
+  ["read", ["fa-envelope-open", "No read notifications yet."]],
+]);
+
 const inboxState = {
   notifications: [],
   tab: NOTIFICATION_TABS.has(window.location.hash.slice(1))
@@ -622,10 +628,13 @@ function onNotificationsRead(event) {
  */
 function formatApiDate(date) {
   const pad = (n) => String(n).padStart(2, "0");
-  return (
-    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ` +
-    `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
-  );
+  const day = [
+    date.getFullYear(),
+    pad(date.getMonth() + 1),
+    pad(date.getDate()),
+  ];
+  const time = [date.getHours(), date.getMinutes(), date.getSeconds()].map(pad);
+  return `${day.join("-")} ${time.join(":")}`;
 }
 
 /**
@@ -839,12 +848,8 @@ function renderNotifications() {
   );
 
   if (all.length === 0) {
-    const empty = {
-      all: ["fa-inbox", "No notifications yet."],
-      unread: ["fa-inbox", "You're all caught up. No unread notifications."],
-      read: ["fa-envelope-open", "No read notifications yet."],
-    }[tab];
-    showEmpty(list, empty[0], empty[1]);
+    const [icon, text] = EMPTY_TAB_STATES.get(tab);
+    showEmpty(list, icon, text);
     return;
   }
 
