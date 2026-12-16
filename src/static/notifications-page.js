@@ -54,11 +54,11 @@ const CONFIRMATION_KINDS = new Map([
   ],
 ]);
 
-const NOTIFICATION_TABS = ["all", "unread", "read"];
+const NOTIFICATION_TABS = new Set(["all", "unread", "read"]);
 
 const inboxState = {
   notifications: [],
-  tab: NOTIFICATION_TABS.includes(window.location.hash.slice(1))
+  tab: NOTIFICATION_TABS.has(window.location.hash.slice(1))
     ? window.location.hash.slice(1)
     : "all",
 };
@@ -496,30 +496,16 @@ function buildNotificationRow(notification) {
 
   // A message with its own links or a collapsible log can't sit inside a link:
   // the row stays a plain block and only its title links to GitHub.
-  if (href && message && message.querySelector("a, details")) {
-    const titleLink = el("a", "inbox-item-title inbox-title-link", title);
-    titleLink.href = href;
-    if (!href.startsWith("/")) {
-      titleLink.target = "_blank";
-      titleLink.rel = "noopener noreferrer";
-    }
-    titleLink.setAttribute("aria-label", ariaLabel);
-    listenForOpen(titleLink, onOpen);
-    heading.querySelector(".inbox-item-title").replaceWith(titleLink);
+  if (href && message?.querySelector("a, details")) {
+    heading
+      .querySelector(".inbox-item-title")
+      .replaceWith(buildTitleLink(title, href, ariaLabel, onOpen));
     return buildRow([buildAvatar(info), body], null, ariaLabel, stateClass);
   }
 
   // Without a link there is nothing to open: an unread one gets a button instead.
   if (!href && !notification.isRead) {
-    const button = el(
-      "button",
-      "btn btn-sm btn-outline-secondary inbox-mark-read",
-    );
-    button.type = "button";
-    button.append(iconEl("fa-check", "me-1"), "Mark as read");
-    button.setAttribute("aria-label", `Mark as read: ${title}`);
-    button.addEventListener("click", onOpen);
-    body.append(button);
+    body.append(buildMarkReadButton(title, onOpen));
   }
 
   const row = buildRow([buildAvatar(info), body], href, ariaLabel, stateClass);
@@ -527,6 +513,44 @@ function buildNotificationRow(notification) {
     listenForOpen(row.firstElementChild, onOpen);
   }
   return row;
+}
+
+/**
+ * Builds the title of a row whose message has its own links, as a link.
+ * @param {string} title - Notification title.
+ * @param {string} href - Link target.
+ * @param {string} ariaLabel - Accessible name.
+ * @param {Function} onOpen - Called when the link is opened.
+ * @returns {HTMLAnchorElement} The link.
+ */
+function buildTitleLink(title, href, ariaLabel, onOpen) {
+  const titleLink = el("a", "inbox-item-title inbox-title-link", title);
+  titleLink.href = href;
+  if (!href.startsWith("/")) {
+    titleLink.target = "_blank";
+    titleLink.rel = "noopener noreferrer";
+  }
+  titleLink.setAttribute("aria-label", ariaLabel);
+  listenForOpen(titleLink, onOpen);
+  return titleLink;
+}
+
+/**
+ * Builds the "Mark as read" button for an unread notification without a link.
+ * @param {string} title - Notification title.
+ * @param {Function} onOpen - Called when the button is clicked.
+ * @returns {HTMLButtonElement} The button.
+ */
+function buildMarkReadButton(title, onOpen) {
+  const button = el(
+    "button",
+    "btn btn-sm btn-outline-secondary inbox-mark-read",
+  );
+  button.type = "button";
+  button.append(iconEl("fa-check", "me-1"), "Mark as read");
+  button.setAttribute("aria-label", `Mark as read: ${title}`);
+  button.addEventListener("click", onOpen);
+  return button;
 }
 
 /**
@@ -551,15 +575,19 @@ function openNotification(notification) {
     return;
   }
   // The "notifications:read" event flips it to read and re-renders the list.
-  markNotificationsRead([notification.sequence]).then((confirmed) => {
-    if (confirmed.includes(notification.sequence)) {
-      return;
-    }
-    notification.isRead = false;
-    notification.readAt = null;
-    updateNotificationCounts();
-    renderNotifications();
-  });
+  markNotificationsRead([notification.sequence])
+    .then((confirmed) => {
+      if (confirmed.includes(notification.sequence)) {
+        return;
+      }
+      notification.isRead = false;
+      notification.readAt = null;
+      updateNotificationCounts();
+      renderNotifications();
+    })
+    .catch((error) => {
+      console.error("Error marking notification as read:", error);
+    });
 }
 
 /**
@@ -839,26 +867,14 @@ function renderNotifications() {
 }
 
 /**
- * Shows a tab's count, or hides it when zero.
- * @param {string} id - Count element id.
- * @param {number|null} count - Count, or null to hide.
- */
-function setTabCount(id, count) {
-  const badge = document.getElementById(id);
-  if (!badge) return;
-  badge.textContent = count ? String(count) : "";
-  badge.classList.toggle("d-none", !count);
-}
-
-/**
  * Updates the tab counts from the loaded notifications.
  */
 function updateNotificationCounts() {
   const all = inboxState.notifications;
   const unread = all.filter((n) => !n.isRead).length;
-  setTabCount("notifications-all-count", all.length);
-  setTabCount("notifications-unread-count", unread);
-  setTabCount("notifications-read-count", all.length - unread);
+  setCount("notifications-all-count", all.length);
+  setCount("notifications-unread-count", unread);
+  setCount("notifications-read-count", all.length - unread);
 }
 
 /**
@@ -868,7 +884,7 @@ function updateNotificationCounts() {
  * @param {boolean} [render] - Whether to render the list (false before the first load).
  */
 function selectNotificationsTab(tab, render = true) {
-  inboxState.tab = NOTIFICATION_TABS.includes(tab) ? tab : "all";
+  inboxState.tab = NOTIFICATION_TABS.has(tab) ? tab : "all";
   document.querySelectorAll(".inbox-tab").forEach((button) => {
     const active = button.dataset.filter === inboxState.tab;
     button.classList.toggle("active", active);
@@ -934,7 +950,7 @@ function loadNotifications(onDone) {
     (error) => {
       console.error("Error loading notifications:", error);
       ["all", "unread", "read"].forEach((tab) =>
-        setTabCount(`notifications-${tab}-count`, null),
+        setCount(`notifications-${tab}-count`, null),
       );
       toolbar.hidden = true;
       showError(list, "Couldn't load your notifications.", () =>

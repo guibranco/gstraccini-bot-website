@@ -510,7 +510,10 @@ footer nav ul li a:hover {
   border-radius: 10px;
   font-weight: 500;
   color: var(--bs-secondary-color);
-  transition: all 0.2s ease;
+  transition:
+    border-color 0.2s ease,
+    color 0.2s ease,
+    transform 0.2s ease;
 }
 
 .inbox-tab:hover,
@@ -523,7 +526,7 @@ footer nav ul li a:hover {
 .inbox-tab.active,
 .inbox-tab.active:hover {
   border-color: var(--bs-primary);
-  background: linear-gradient(135deg, var(--bs-primary) 0%, rgb(59 130 246) 100%);
+  background: linear-gradient(135deg, rgb(29 78 216) 0%, rgb(37 99 235) 100%);
   color: rgb(255 255 255);
   box-shadow: 0 4px 10px rgb(37 99 235 / 25%);
   transform: none;
@@ -537,7 +540,7 @@ footer nav ul li a:hover {
   height: 1.5rem;
   padding: 0 0.4rem;
   border-radius: 999px;
-  background-color: rgb(239 68 68);
+  background-color: rgb(220 38 38);
   color: rgb(255 255 255);
   font-size: 0.75rem;
 }

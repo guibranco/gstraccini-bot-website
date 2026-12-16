@@ -288,7 +288,9 @@ function processNotifications(notifications) {
         () => {
           if (!item.isConnected || item.dataset.opened) return;
           item.dataset.opened = "true";
-          markNotificationsRead(sequences);
+          markNotificationsRead(sequences).catch((error) => {
+            console.error("Error marking notifications as read:", error);
+          });
           remaining -= sequences.length;
           setNotificationCount(remaining);
           // Removed after the click has followed the link, not while it is handled.
@@ -315,7 +317,13 @@ function processNotifications(notifications) {
 function setNotificationCount(count) {
   const notificationCount = document.getElementById("notification-count");
   if (notificationCount) {
-    notificationCount.textContent = count > 9 ? "9+" : count > 0 ? count : "";
+    let text = "";
+    if (count > 9) {
+      text = "9+";
+    } else if (count > 0) {
+      text = String(count);
+    }
+    notificationCount.textContent = text;
   }
 }
 
