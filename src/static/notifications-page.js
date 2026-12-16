@@ -1,6 +1,7 @@
 /**
- * Notifications page: "Waiting on you" (pending confirmations) and unread
- * notifications, with search and type/repository filters.
+ * Notifications page: "Waiting on you" (pending confirmations) and
+ * notifications in View All / Unread / Read tabs, with search and
+ * type/repository filters. Opening an unread notification marks it as read.
  *
  * The old "Pending actions" section is gone: the service writes a
  * pending_actions row as a copy of every notification it creates, so it always
@@ -27,7 +28,8 @@ const NOTIFICATION_TYPES = new Map([
   ],
 ]);
 
-// NOTIFICATION_FALLBACK_URLS is declared in notifications.js, which
+// NOTIFICATION_FALLBACK_URLS, markNotificationsRead and locallyReadNotifications
+// are declared in notifications.js, which
 // includes/footer.php loads on every page before this script. Classic scripts
 // share one global scope, so declaring it again here throws a SyntaxError.
 
@@ -51,8 +53,13 @@ const CONFIRMATION_KINDS = new Map([
   ],
 ]);
 
+const NOTIFICATION_TABS = ["all", "unread", "read"];
+
 const inboxState = {
   notifications: [],
+  tab: NOTIFICATION_TABS.includes(window.location.hash.slice(1))
+    ? window.location.hash.slice(1)
+    : "all",
 };
 
 /**
@@ -397,13 +404,14 @@ function renderMessage(markdown) {
  * @param {HTMLElement[]} children - Item content.
  * @param {string|null} href - Link target.
  * @param {string} ariaLabel - Accessible name.
+ * @param {string} [extraClass] - Extra classes for the row, e.g. its read state.
  * @returns {HTMLLIElement} The list item.
  */
-function buildRow(children, href, ariaLabel) {
+function buildRow(children, href, ariaLabel, extraClass = "") {
   const li = el("li");
   const container = href
-    ? el("a", "inbox-item inbox-item-link")
-    : el("div", "inbox-item");
+    ? el("a", `inbox-item inbox-item-link ${extraClass}`.trim())
+    : el("div", `inbox-item ${extraClass}`.trim());
   if (href) {
     container.href = href;
     if (!href.startsWith("/")) {
@@ -468,26 +476,121 @@ function buildNotificationRow(notification) {
   if (message) {
     body.append(message);
   }
-  body.append(buildMeta(notification));
+  const readAt = notification.isRead ? parseApiDate(notification.readAt) : null;
+  body.append(
+    buildMeta(notification, readAt ? [`Read ${describeAge(readAt).toLowerCase()}`] : [])
+  );
 
   const href = notificationHref(notification);
   const ariaLabel = href?.startsWith("/")
     ? `Open notification: ${title}`
     : `Open notification on GitHub: ${title}`;
+  const stateClass = notification.isRead
+    ? "inbox-item-read"
+    : "inbox-item-unread";
+  const onOpen = () => openNotification(notification);
 
   // A message with its own links or a collapsible log can't sit inside a link:
   // the row stays a plain block and only its title links to GitHub.
   if (href && message && message.querySelector("a, details")) {
     const titleLink = el("a", "inbox-item-title inbox-title-link", title);
     titleLink.href = href;
-    titleLink.target = "_blank";
-    titleLink.rel = "noopener noreferrer";
+    if (!href.startsWith("/")) {
+      titleLink.target = "_blank";
+      titleLink.rel = "noopener noreferrer";
+    }
     titleLink.setAttribute("aria-label", ariaLabel);
+    listenForOpen(titleLink, onOpen);
     heading.querySelector(".inbox-item-title").replaceWith(titleLink);
-    return buildRow([buildAvatar(info), body], null, ariaLabel);
+    return buildRow([buildAvatar(info), body], null, ariaLabel, stateClass);
   }
 
-  return buildRow([buildAvatar(info), body], href, ariaLabel);
+  // Without a link there is nothing to open: an unread one gets a button instead.
+  if (!href && !notification.isRead) {
+    const button = el("button", "btn btn-sm btn-outline-secondary inbox-mark-read");
+    button.type = "button";
+    button.append(iconEl("fa-check", "me-1"), "Mark as read");
+    button.setAttribute("aria-label", `Mark as read: ${title}`);
+    button.addEventListener("click", onOpen);
+    body.append(button);
+  }
+
+  const row = buildRow([buildAvatar(info), body], href, ariaLabel, stateClass);
+  if (href) {
+    listenForOpen(row.firstElementChild, onOpen);
+  }
+  return row;
+}
+
+/**
+ * Calls back when a link is opened by a click or a middle-click.
+ * @param {HTMLAnchorElement} link - The link.
+ * @param {Function} onOpen - Callback.
+ */
+function listenForOpen(link, onOpen) {
+  link.addEventListener("click", onOpen);
+  link.addEventListener("auxclick", (event) => {
+    if (event.button === 1) onOpen();
+  });
+}
+
+/**
+ * Marks an unread notification as read once it is opened: it moves to the
+ * Read tab here and leaves the bell popup. A failure puts it back as unread.
+ * @param {object} notification - Notification from the API.
+ */
+function openNotification(notification) {
+  if (notification.isRead) {
+    return;
+  }
+  // The "notifications:read" event flips it to read and re-renders the list.
+  markNotificationsRead([notification.sequence]).then((confirmed) => {
+    if (confirmed.includes(notification.sequence)) {
+      return;
+    }
+    notification.isRead = false;
+    notification.readAt = null;
+    updateNotificationCounts();
+    renderNotifications();
+  });
+}
+
+/**
+ * Moves notifications flagged as read (here or in the bell popup) to the
+ * Read tab. Re-renders after the click has followed its link, not while the
+ * click is handled.
+ * @param {CustomEvent<number[]>} event - The "notifications:read" event.
+ */
+function onNotificationsRead(event) {
+  const sequences = new Set(event.detail);
+  const readAt = formatApiDate(new Date());
+  let changed = false;
+  inboxState.notifications.forEach((n) => {
+    if (!n.isRead && sequences.has(n.sequence)) {
+      n.isRead = true;
+      n.readAt = readAt;
+      changed = true;
+    }
+  });
+  if (changed) {
+    setTimeout(() => {
+      updateNotificationCounts();
+      renderNotifications();
+    }, 0);
+  }
+}
+
+/**
+ * Formats a date the way the API does ("YYYY-MM-DD HH:MM:SS", local time).
+ * @param {Date} date - The date.
+ * @returns {string} The timestamp.
+ */
+function formatApiDate(date) {
+  const pad = (n) => String(n).padStart(2, "0");
+  return (
+    `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ` +
+    `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`
+  );
 }
 
 /**
@@ -695,14 +798,18 @@ function renderNotifications() {
     .toLowerCase();
   const type = document.getElementById("notifications-type-filter").value;
   const repo = document.getElementById("notifications-repo-filter").value;
-  const all = inboxState.notifications;
+  const tab = inboxState.tab;
+  const all = inboxState.notifications.filter(
+    (n) => tab === "all" || (tab === "read") === Boolean(n.isRead)
+  );
 
   if (all.length === 0) {
-    showEmpty(
-      list,
-      "fa-inbox",
-      "You're all caught up. No unread notifications."
-    );
+    const empty = {
+      all: ["fa-inbox", "No notifications yet."],
+      unread: ["fa-inbox", "You're all caught up. No unread notifications."],
+      read: ["fa-envelope-open", "No read notifications yet."],
+    }[tab];
+    showEmpty(list, empty[0], empty[1]);
     return;
   }
 
@@ -722,6 +829,54 @@ function renderNotifications() {
   }
   list.replaceChildren(...visible.map(buildNotificationRow));
   list.setAttribute("aria-busy", "false");
+}
+
+/**
+ * Shows a tab's count, or hides it when zero.
+ * @param {string} id - Count element id.
+ * @param {number|null} count - Count, or null to hide.
+ */
+function setTabCount(id, count) {
+  const badge = document.getElementById(id);
+  if (!badge) return;
+  badge.textContent = count ? String(count) : "";
+  badge.classList.toggle("d-none", !count);
+}
+
+/**
+ * Updates the tab counts from the loaded notifications.
+ */
+function updateNotificationCounts() {
+  const all = inboxState.notifications;
+  const unread = all.filter((n) => !n.isRead).length;
+  setTabCount("notifications-all-count", all.length);
+  setTabCount("notifications-unread-count", unread);
+  setTabCount("notifications-read-count", all.length - unread);
+}
+
+/**
+ * Switches the notifications tab, keeping it in the URL hash so a reload or
+ * a shared link opens the same tab.
+ * @param {string} tab - "all", "unread" or "read".
+ * @param {boolean} [render] - Whether to render the list (false before the first load).
+ */
+function selectNotificationsTab(tab, render = true) {
+  inboxState.tab = NOTIFICATION_TABS.includes(tab) ? tab : "all";
+  document.querySelectorAll(".inbox-tab").forEach((button) => {
+    const active = button.dataset.filter === inboxState.tab;
+    button.classList.toggle("active", active);
+    button.setAttribute("aria-selected", String(active));
+  });
+  history.replaceState(
+    null,
+    "",
+    inboxState.tab === "all"
+      ? window.location.pathname + window.location.search
+      : `#${inboxState.tab}`
+  );
+  if (render) {
+    renderNotifications();
+  }
 }
 
 /**
@@ -752,19 +907,28 @@ function loadNotifications(onDone) {
   showSkeleton(list, 4);
 
   fetchList(
-    "/api/v1/notifications",
+    "/api/v1/notifications?status=all",
     (items) => {
       inboxState.notifications = items.filter(
         (n) => n && typeof n === "object"
       );
-      setCount("notifications-count", inboxState.notifications.length);
+      // Flagged as read here, but the API may not have caught up yet.
+      inboxState.notifications.forEach((n) => {
+        if (!n.isRead && locallyReadNotifications.has(n.sequence)) {
+          n.isRead = true;
+          n.readAt = formatApiDate(new Date());
+        }
+      });
+      updateNotificationCounts();
       updateFilters();
       toolbar.hidden = inboxState.notifications.length < 2;
       renderNotifications();
     },
     (error) => {
       console.error("Error loading notifications:", error);
-      setCount("notifications-count", null);
+      ["all", "unread", "read"].forEach((tab) =>
+        setTabCount(`notifications-${tab}-count`, null)
+      );
       toolbar.hidden = true;
       showError(list, "Couldn't load your notifications.", () =>
         loadNotifications()
@@ -814,6 +978,13 @@ document.addEventListener("DOMContentLoaded", () => {
   document
     .getElementById("notifications-repo-filter")
     .addEventListener("change", renderNotifications);
+  document.querySelectorAll(".inbox-tab").forEach((button) => {
+    button.addEventListener("click", () =>
+      selectNotificationsTab(button.dataset.filter)
+    );
+  });
+  selectNotificationsTab(inboxState.tab, false);
+  document.addEventListener("notifications:read", onNotificationsRead);
 
   refreshInbox();
 });

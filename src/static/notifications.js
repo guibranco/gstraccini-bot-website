@@ -29,15 +29,64 @@ const NOTIFICATION_FALLBACK_URLS = new Map([
 ]);
 
 /**
+ * Sequences flagged as read in this page, so a list fetched before the API
+ * caught up doesn't bring them back into the popup.
+ */
+const locallyReadNotifications = new Set();
+
+/**
+ * Flags notifications as read. Uses keepalive so the request still completes
+ * when the click navigates away from the page. Shared with notifications-page.js,
+ * which listens for the "notifications:read" event it dispatches.
+ * @param {number[]} sequences - Notification sequences.
+ * @returns {Promise<number[]>} The sequences the API confirmed (or had already read).
+ */
+function markNotificationsRead(sequences) {
+  const valid = sequences.filter((s) => Number.isInteger(s) && s > 0);
+  valid.forEach((s) => locallyReadNotifications.add(s));
+  // Lets notifications.php move them to its Read tab straight away.
+  document.dispatchEvent(
+    new CustomEvent("notifications:read", { detail: valid })
+  );
+
+  return Promise.all(
+    valid.map((sequence) =>
+      fetch(`/api/v1/notifications/${sequence}/read`, {
+        method: "POST",
+        headers: { Accept: "application/json" },
+        keepalive: true,
+      })
+        .then((response) => {
+          // 404: already read (e.g. in another tab), which is what we wanted.
+          if (response.ok || response.status === 404) {
+            return sequence;
+          }
+          locallyReadNotifications.delete(sequence);
+          console.error(
+            `Couldn't mark notification ${sequence} as read: HTTP ${response.status}`
+          );
+          return null;
+        })
+        .catch((error) => {
+          locallyReadNotifications.delete(sequence);
+          console.error(`Couldn't mark notification ${sequence} as read:`, error);
+          return null;
+        })
+    )
+  ).then((results) => results.filter((s) => s !== null));
+}
+
+/**
  * Creates a Facebook-style notification row: round icon, title, and a muted meta line.
  * Links to GitHub open in a new tab; links within the site (e.g. Integrations) don't.
  * @param {string} href - Link destination.
  * @param {string} title - Notification title.
  * @param {string} meta - Secondary line (repository, collapsed count).
  * @param {string} [type] - Notification type, for its icon.
+ * @param {Function} [onOpen] - Called when the notification is clicked.
  * @returns {HTMLLIElement} The list item.
  */
-function createNotificationItem(href, title, meta, type) {
+function createNotificationItem(href, title, meta, type, onOpen) {
   const item = document.createElement("li");
 
   const link = document.createElement("a");
@@ -72,6 +121,13 @@ function createNotificationItem(href, title, meta, type) {
   }
 
   link.append(icon, body);
+  if (onOpen) {
+    // auxclick covers the middle button, which opens the link in a new tab too.
+    link.addEventListener("click", onOpen);
+    link.addEventListener("auxclick", (event) => {
+      if (event.button === 1) onOpen(event);
+    });
+  }
   item.appendChild(link);
   return item;
 }
@@ -112,7 +168,7 @@ function fetchNotifications() {
  * The API returns notifications newest first, so the first one seen for each
  * type/repository pair is the latest; the others are counted as collapsed.
  * @param {Array<object>} notifications - Notifications from the API.
- * @returns {Array<{notification: object, collapsed: number}>} One entry per type/repository pair.
+ * @returns {Array<{notification: object, collapsed: number, sequences: number[]}>} One entry per type/repository pair.
  */
 function groupNotificationsByTypeAndRepository(notifications) {
   const groups = new Map();
@@ -134,8 +190,13 @@ function groupNotificationsByTypeAndRepository(notifications) {
     const group = groups.get(key);
     if (group) {
       group.collapsed += 1;
+      group.sequences.push(notification.sequence);
     } else {
-      groups.set(key, { notification, collapsed: 0 });
+      groups.set(key, {
+        notification,
+        collapsed: 0,
+        sequences: [notification.sequence],
+      });
     }
   });
 
@@ -169,28 +230,40 @@ function toSafeHref(url) {
  */
 function processNotifications(notifications) {
   const notificationsMenu = document.getElementById("notificationsMenu");
-  const notificationCount = document.getElementById("notification-count");
 
   notificationsMenu.replaceChildren();
 
   if (!Array.isArray(notifications)) {
     console.error("Unexpected notifications payload:", notifications);
     showNotificationsError("Failed to load notifications.");
-    notificationCount.textContent = "";
+    setNotificationCount(0);
     return;
   }
 
-  if (notifications.length === 0) {
+  // Read ones live on notifications.php only; drop any flagged in this page
+  // that the API hasn't caught up with yet.
+  const unread = notifications.filter(
+    (n) =>
+      n &&
+      n.isRead !== true &&
+      !locallyReadNotifications.has(n.sequence)
+  );
+  let remaining = unread.length;
+
+  if (remaining === 0) {
     notificationsMenu.appendChild(createMenuItem("No new notifications."));
-    notificationCount.textContent = "";
+    setNotificationCount(0);
     return;
   }
 
   // Items come from the GStraccini API (via /api/v1/notifications), not straight from GitHub:
   // { type, title, url, repositoryOwner, repositoryName, ... }, newest first.
-  // The popup shows one per type per repository; the full list is on notifications.php.
-  groupNotificationsByTypeAndRepository(notifications).forEach(
-    ({ notification, collapsed }) => {
+  // The popup shows one unread per type per repository; the full list, read
+  // ones included, is on notifications.php.
+  // Clicking one opens it and flags it (and those it collapses) as read: it
+  // leaves the popup and moves to the Read tab of notifications.php.
+  groupNotificationsByTypeAndRepository(unread).forEach(
+    ({ notification, collapsed, sequences }) => {
       const title =
         typeof notification.title === "string" && notification.title !== ""
           ? notification.title
@@ -207,13 +280,43 @@ function processNotifications(notifications) {
           ? NOTIFICATION_FALLBACK_URLS.get(notification.type) || "#"
           : ownHref;
 
-      notificationsMenu.appendChild(
-        createNotificationItem(href, title, meta, notification.type)
+      const item = createNotificationItem(
+        href,
+        title,
+        meta,
+        notification.type,
+        () => {
+          if (!item.isConnected || item.dataset.opened) return;
+          item.dataset.opened = "true";
+          markNotificationsRead(sequences);
+          remaining -= sequences.length;
+          setNotificationCount(remaining);
+          // Removed after the click has followed the link, not while it is handled.
+          setTimeout(() => {
+            item.remove();
+            if (notificationsMenu.childElementCount === 0) {
+              notificationsMenu.appendChild(
+                createMenuItem("No new notifications.")
+              );
+            }
+          }, 0);
+        }
       );
+      notificationsMenu.appendChild(item);
     }
   );
-  notificationCount.textContent =
-    notifications.length > 9 ? "9+" : notifications.length;
+  setNotificationCount(remaining);
+}
+
+/**
+ * Shows the unread count on the bell, or nothing when there are none.
+ * @param {number} count - Unread notifications.
+ */
+function setNotificationCount(count) {
+  const notificationCount = document.getElementById("notification-count");
+  if (notificationCount) {
+    notificationCount.textContent = count > 9 ? "9+" : count > 0 ? count : "";
+  }
 }
 
 /**
