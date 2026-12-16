@@ -481,8 +481,8 @@ function buildNotificationRow(notification) {
   body.append(
     buildMeta(
       notification,
-      readAt ? [`Read ${describeAge(readAt).toLowerCase()}`] : [],
-    ),
+      readAt ? [`Read ${describeAge(readAt).toLowerCase()}`] : []
+    )
   );
 
   const href = notificationHref(notification);
@@ -544,7 +544,7 @@ function buildTitleLink(title, href, ariaLabel, onOpen) {
 function buildMarkReadButton(title, onOpen) {
   const button = el(
     "button",
-    "btn btn-sm btn-outline-secondary inbox-mark-read",
+    "btn btn-sm btn-outline-secondary inbox-mark-read"
   );
   button.type = "button";
   button.append(iconEl("fa-check", "me-1"), "Mark as read");
@@ -835,7 +835,7 @@ function renderNotifications() {
   const repo = document.getElementById("notifications-repo-filter").value;
   const tab = inboxState.tab;
   const all = inboxState.notifications.filter(
-    (n) => tab === "all" || (tab === "read") === Boolean(n.isRead),
+    (n) => tab === "all" || (tab === "read") === Boolean(n.isRead)
   );
 
   if (all.length === 0) {
@@ -895,7 +895,7 @@ function selectNotificationsTab(tab, render = true) {
     "",
     inboxState.tab === "all"
       ? window.location.pathname + window.location.search
-      : `#${inboxState.tab}`,
+      : `#${inboxState.tab}`
   );
   if (render) {
     renderNotifications();
@@ -950,7 +950,7 @@ function loadNotifications(onDone) {
     (error) => {
       console.error("Error loading notifications:", error);
       ["all", "unread", "read"].forEach((tab) =>
-        setCount(`notifications-${tab}-count`, null),
+        setCount(`notifications-${tab}-count`, null)
       );
       toolbar.hidden = true;
       showError(list, "Couldn't load your notifications.", () =>
@@ -1003,7 +1003,7 @@ document.addEventListener("DOMContentLoaded", () => {
     .addEventListener("change", renderNotifications);
   document.querySelectorAll(".inbox-tab").forEach((button) => {
     button.addEventListener("click", () =>
-      selectNotificationsTab(button.dataset.filter),
+      selectNotificationsTab(button.dataset.filter)
     );
   });
   selectNotificationsTab(inboxState.tab, false);
